@@ -742,16 +742,11 @@ struct Values {
 
     // Requests AFBC/AFRC on safe colour render targets via VK_EXT_image_compression_control.
     // Experimental: an image that opts in gets an opaque layout, so it may never be copied or
-    // reinterpreted; the gate in the texture cache enforces that. The optimized Android build
-    // enables this by default, while device capability checks keep unsupported drivers on the
-    // normal image path.
-    SwitchableSetting<bool> mali_afrc{linkage,
-#if defined(__ANDROID__)
-                                      true,
-#else
-                                      false,
-#endif
-                                      "mali_afrc", Category::RendererAdvanced};
+    // reinterpreted; the gate in the texture cache enforces that. Lossy 4bpc (2:1) quantization
+    // across multi-pass colour/G-buffer/HDR targets visibly reads as grain and banding, so this
+    // stays opt-in: the profile still applies the lighter 6bpc (4:3) rate on its own, and device
+    // capability checks keep unsupported drivers on the normal image path.
+    SwitchableSetting<bool> mali_afrc{linkage, false, "mali_afrc", Category::RendererAdvanced};
 
     // Lemon FG (ported from Lemon-Project): insert generated frames between real ones.
     SwitchableSetting<bool> frame_gen{linkage, false, "frame_gen", Category::RendererAdvanced};
