@@ -279,6 +279,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     if (Settings::values.renderer_draw_state_cache.GetValue()) {
         reuse_draw_state = cached_pipeline == pipeline && cached_engine == maxwell3d &&
                            cached_is_indexed == is_indexed &&
+                           cached_topology == maxwell3d->draw_manager.draw_state.topology &&
                            cached_register_epoch == maxwell3d->register_epoch &&
                            cached_invalidation_epoch == invalidation_epoch &&
                            cached_renderpass_serial == scheduler.RenderPassSerial();
@@ -294,6 +295,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
         cached_pipeline = pipeline;
         cached_engine = maxwell3d;
         cached_is_indexed = is_indexed;
+        cached_topology = maxwell3d->draw_manager.draw_state.topology;
         cached_register_epoch = maxwell3d->register_epoch;
         cached_invalidation_epoch = invalidation_epoch;
         cached_renderpass_serial = scheduler.RenderPassSerial();

@@ -304,6 +304,36 @@ private:
         T command;
     };
 
+    class BurstCommand final : public Command {
+    public:
+        BurstCommand(u32 count_, bool indexed_) : count{count_}, indexed{indexed_} {}
+        ~BurstCommand() override = default;
+
+        BurstCommand(BurstCommand&&) = delete;
+        BurstCommand& operator=(BurstCommand&&) = delete;
+
+        void Execute(vk::CommandBuffer cmdbuf, vk::CommandBuffer) const override {
+            const auto* draws = reinterpret_cast<const BurstDrawParams*>(this + 1);
+            if (indexed) {
+                for (u32 i = 0; i < count; ++i) {
+                    const BurstDrawParams& draw = draws[i];
+                    cmdbuf.DrawIndexed(draw.num_vertices, draw.num_instances, draw.first_index,
+                                       draw.base_vertex, draw.base_instance);
+                }
+            } else {
+                for (u32 i = 0; i < count; ++i) {
+                    const BurstDrawParams& draw = draws[i];
+                    cmdbuf.Draw(draw.num_vertices, draw.num_instances, draw.base_vertex,
+                                draw.base_instance);
+                }
+            }
+        }
+
+    private:
+        u32 count;
+        bool indexed;
+    };
+
     class CommandChunk final {
     public:
         void ExecuteAll(vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf);
@@ -328,6 +358,10 @@ private:
             command_offset += sizeof(FuncType);
             return true;
         }
+
+        /// Records as many draws from \p draws as fit inline in this chunk (at least 1 when
+        /// possible) and returns the number of draws consumed. Zero heap allocation.
+        size_t RecordBurst(const BurstDrawParams* draws, size_t count, bool indexed);
 
         void MarkSubmit() {
             submit = true;
@@ -401,14 +435,73 @@ private:
 
     State state;
 
+    struct PassSlot {
+        std::atomic<VkRenderPass> pass{VK_NULL_HANDLE};
+        std::atomic<u32> ref_count{0};
+        Scheduler* owner{nullptr};
+    };
+
+    class PassSlotRef {
+    public:
+        PassSlotRef() = default;
+        explicit PassSlotRef(PassSlot* slot_) noexcept : slot{slot_} {}
+        PassSlotRef(const PassSlotRef& other) noexcept : slot{other.slot} {
+            if (slot) {
+                slot->ref_count.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+        PassSlotRef& operator=(const PassSlotRef& other) noexcept {
+            if (this != &other) {
+                reset();
+                slot = other.slot;
+                if (slot) {
+                    slot->ref_count.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
+            return *this;
+        }
+        PassSlotRef(PassSlotRef&& other) noexcept : slot{std::exchange(other.slot, nullptr)} {}
+        PassSlotRef& operator=(PassSlotRef&& other) noexcept {
+            if (this != &other) {
+                reset();
+                slot = std::exchange(other.slot, nullptr);
+            }
+            return *this;
+        }
+        ~PassSlotRef() {
+            reset();
+        }
+
+        void reset() noexcept {
+            if (slot && slot->ref_count.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                slot->owner->ReleasePassSlot(slot);
+            }
+            slot = nullptr;
+        }
+
+        explicit operator bool() const noexcept {
+            return slot != nullptr;
+        }
+
+        PassSlot* operator->() const noexcept {
+            return slot;
+        }
+
+    private:
+        PassSlot* slot = nullptr;
+    };
+
+    PassSlotRef AcquirePassSlot(VkRenderPass initial_pass);
+    void ReleasePassSlot(PassSlot* slot);
+
     /// The open pass's render pass handle, filled in when the pass ends. The begin command captures
     /// this slot and reads it at execution time, which happens after EndRenderPass has chosen the
     /// final store-op variant. This lets the store op depend on the pass's actual next use instead
     /// of being baked at begin. Atomic because a pass can span command chunks: the worker may
     /// execute the begin (reading the initial storing variant) while the render thread finalizes
-    /// the slot, and reading the storing variant early is always safe. Owned via shared_ptr so a
-    /// deferred recording lambda that captured the slot keeps it alive after the pass ends.
-    std::shared_ptr<std::atomic<VkRenderPass>> current_pass_slot{};
+    /// the slot, and reading the storing variant early is always safe. Pooled on Scheduler so
+    /// render-pass begins never hit the heap.
+    PassSlotRef current_pass_slot{};
 
     u64 render_pass_serial = 0;
 
@@ -427,6 +520,8 @@ private:
 
     std::queue<std::unique_ptr<CommandChunk>> work_queue;
     std::vector<std::unique_ptr<CommandChunk>> chunk_reserve;
+    std::vector<std::unique_ptr<PassSlot>> pass_slot_storage;
+    std::vector<PassSlot*> pass_slot_reserve;
 
     /// Draw-burst fast path packet (see RecordDraw). Render thread only; empty whenever nothing
     /// is pending. A packet never survives a chunk handover (DispatchWork flushes it) or another
