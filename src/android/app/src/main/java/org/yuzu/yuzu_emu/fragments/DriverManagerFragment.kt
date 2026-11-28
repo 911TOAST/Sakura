@@ -229,6 +229,26 @@ class DriverManagerFragment : Fragment() {
                     "${GpuDriverHelper.driverStoragePath}${FileUtil.getFilename(result)}"
                 val driverFile = File(driverPath)
 
+                // Any failure here must surface as a message, not kill the app: a hostile or
+                // truncated zip, an unreadable SAF cursor or malformed metadata can all throw
+                // beyond plain IOException, and a crash here reads as "custom drivers are
+                // broken" to the user.
+                return@newInstance try {
+                    importDriver(result, driverPath, driverFile)
+                } catch (e: Exception) {
+                    if (driverFile.exists()) {
+                        driverFile.delete()
+                    }
+                    getString(R.string.select_gpu_driver_error)
+                }
+            }.show(childFragmentManager, ProgressDialogFragment.TAG)
+        }
+
+    private suspend fun importDriver(
+        result: Uri,
+        driverPath: String,
+        driverFile: File
+    ): Any {
                 // Ignore file exceptions when a user selects an invalid zip
                 try {
                     if (!GpuDriverHelper.copyDriverToInternalStorage(result)) {
@@ -238,7 +258,7 @@ class DriverManagerFragment : Fragment() {
                     if (driverFile.exists()) {
                         driverFile.delete()
                     }
-                    return@newInstance getString(R.string.select_gpu_driver_error)
+                    return getString(R.string.select_gpu_driver_error)
                 }
 
                 val driverData = GpuDriverHelper.getMetadataFromZip(driverFile)
@@ -247,7 +267,7 @@ class DriverManagerFragment : Fragment() {
                         it.first == driverPath || it.second == driverData
                     }
                 if (driverInList != null) {
-                    return@newInstance getString(R.string.driver_already_installed)
+                    return getString(R.string.driver_already_installed)
                 } else {
                     driverViewModel.onDriverAdded(Pair(driverPath, driverData))
                     withContext(Dispatchers.Main) {
@@ -263,9 +283,8 @@ class DriverManagerFragment : Fragment() {
                         }
                     }
                 }
-                return@newInstance Any()
-            }.show(childFragmentManager, ProgressDialogFragment.TAG)
-        }
+                return Any()
+    }
 
     private fun showDriverShaderWipeDialog() {
         SakuraDialogs.builder(requireContext())

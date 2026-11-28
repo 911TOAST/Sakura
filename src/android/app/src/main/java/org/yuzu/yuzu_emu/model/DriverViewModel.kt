@@ -83,15 +83,17 @@ class DriverViewModel : ViewModel() {
 
     fun updateDriverList() {
         val selectedDriver = GpuDriverHelper.customDriverSettingData
-        val systemDriverData = GpuDriverHelper.getSystemDriverInfo()
         val systemDriverTitle = YuzuApplication.appContext.getString(R.string.system_gpu_driver)
+        // Do NOT call GpuDriverHelper.getSystemDriverInfo() here: it creates a full Vulkan
+        // instance and device through the adrenotools hook, so with a custom driver installed
+        // every list refresh could crash the app natively. The Vulkan version query used below
+        // is guarded and catches its own failures.
         val newDriverList = mutableListOf(
             Driver(
                 selectedDriver == GpuDriverMetadata(),
                 systemDriverTitle,
-                //systemDriverData?.get(0) ?: "",
                 NativeLibrary.getVulkanDriverVersion().takeIf { !it.isNullOrEmpty() } ?: systemDriverTitle,
-                systemDriverData?.get(1) ?: ""
+                ""
             )
         )
         driverData.forEach {
