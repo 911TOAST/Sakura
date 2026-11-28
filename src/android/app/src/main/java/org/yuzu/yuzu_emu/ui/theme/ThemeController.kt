@@ -135,7 +135,7 @@ object ThemeController {
                 materialYou = cached.optBoolean("materialYou", false),
                 paletteIndex = cached.optInt("palette", 0),
                 blackBackgrounds = cached.optBoolean("blackBackgrounds", false),
-                layoutOverlay = cached.optInt("layoutOverlay", 0),
+                layoutOverlay = resolveLayoutOverlay(cached.optInt("layoutOverlay", 0)),
             )
         }
     } catch (t: Throwable) {
@@ -153,13 +153,27 @@ object ThemeController {
                         .put("materialYou", spec.materialYou)
                         .put("palette", spec.paletteIndex)
                         .put("blackBackgrounds", spec.blackBackgrounds)
-                        .put("layoutOverlay", spec.layoutOverlay)
+                        // Persist the stable UiLayout id, not the R.style overlay int:
+                        // AAPT2 reassigns style resources on every build, so a cached
+                        // style id could apply a stale/unrelated overlay after an update.
+                        .put("layoutOverlay", UiLayout.entries
+                            .firstOrNull { it.themeOverlay == spec.layoutOverlay }?.id ?: 0)
                         .toString()
                 )
             }
     } catch (t: Throwable) {
         // A caching failure must never upset the actual theming.
     }
+
+    /** Resolves a persisted UiLayout id back to its current style resource. */
+    private fun resolveLayoutOverlay(layoutId: Int): Int =
+        if (layoutId in 0 until UiLayout.entries.size) {
+            UiLayout.from(layoutId).themeOverlay
+        } else {
+            // Legacy cache entries held a raw R.style int; discard them rather than
+            // apply a style id that this build may no longer own.
+            0
+        }
 
     private const val MATERIAL_YOU = 1
 }

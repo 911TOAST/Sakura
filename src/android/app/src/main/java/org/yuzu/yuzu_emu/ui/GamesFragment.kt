@@ -471,7 +471,7 @@ class GamesFragment : Fragment() {
                 .setDuration(SuyuMotion.durationShort4(requireContext()))
                 .setInterpolator(SuyuMotion.emphasizedDecelerate(requireContext()))
                 .start()
-            currentFilter = preferences.getInt(PREF_SORT_TYPE, View.NO_ID)
+            currentFilter = stringToFilterId(preferences.getString(PREF_SORT_TYPE, null))
 
             // Set the correct layout manager
             layoutManager = when (savedViewType) {
@@ -624,7 +624,10 @@ class GamesFragment : Fragment() {
                 .alpha(0f)
                 .setDuration(SuyuMotion.durationShort2(requireContext()))
                 .setInterpolator(SuyuMotion.emphasizedAccelerate(requireContext()))
-                .withEndAction { binding.clearButton.visibility = View.INVISIBLE }
+                .withEndAction {
+                    val b = _binding ?: return@withEndAction
+                    b.clearButton.visibility = View.INVISIBLE
+                }
                 .start()
         }
     }
@@ -661,7 +664,7 @@ class GamesFragment : Fragment() {
                 R.id.filter_favorites -> R.id.filter_favorites
                 else -> View.NO_ID
             }
-            preferences.edit { putInt(PREF_SORT_TYPE, currentFilter) }
+            preferences.edit { putString(PREF_SORT_TYPE, filterIdToString(currentFilter)) }
             filterAndSearch()
         }
 
@@ -690,7 +693,7 @@ class GamesFragment : Fragment() {
 
     private fun resetLibraryFilters() {
         currentFilter = View.NO_ID
-        preferences.edit { putInt(PREF_SORT_TYPE, currentFilter) }
+        preferences.edit { putString(PREF_SORT_TYPE, filterIdToString(currentFilter)) }
         binding.filterChips.check(R.id.filter_all)
         binding.searchText.setText("")
         filterAndSearch()
@@ -792,6 +795,24 @@ class GamesFragment : Fragment() {
     // Track current filter
     private var currentFilter = View.NO_ID
 
+    // R.id values are reassigned by AAPT2 on every build, so only stable string
+    // identifiers may be persisted in SharedPreferences.
+    private fun filterIdToString(id: Int): String = when (id) {
+        R.id.alphabetical -> "alphabetical"
+        R.id.filter_recently_played -> "recently_played"
+        R.id.filter_recently_added -> "recently_added"
+        R.id.filter_favorites -> "favorites"
+        else -> "none"
+    }
+
+    private fun stringToFilterId(value: String?): Int = when (value) {
+        "alphabetical" -> R.id.alphabetical
+        "recently_played" -> R.id.filter_recently_played
+        "recently_added" -> R.id.filter_recently_added
+        "favorites" -> R.id.filter_favorites
+        else -> View.NO_ID
+    }
+
     private fun filterAndSearch(baseList: List<Game> = gamesViewModel.games.value) {
         val recentCutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
         val filteredList: List<Game> = when (currentFilter) {
@@ -850,14 +871,14 @@ class GamesFragment : Fragment() {
                 gameAdapter.playEntranceAnimation(games.size)
             }
         }
-        ((binding.gridGames as? RecyclerView)?.adapter as? GameAdapter)?.submitList(games)
+        val adapter = (binding.gridGames as? RecyclerView)?.adapter as? GameAdapter
+        // Clear the entrance budget only once the async diff commits, not synchronously:
+        // clearEntranceAnimation() ran before any onBindViewHolder, so the staggered
+        // first-load entrance never played.
+        adapter?.submitList(games) { adapter.clearEntranceAnimation() }
         gamesViewModel.setFilteredGames(games)
         displayedGameCount = games.size
         updateEmptyState()
-        // The entrance budget belongs to the pass that just finished. Without this it carried
-        // over into later binds, so tiles that appeared on a filter change faded in from zero.
-        ((binding.gridGames as? RecyclerView)?.adapter as? GameAdapter)
-            ?.clearEntranceAnimation()
     }
 
     private fun updateLibraryCount() {
@@ -921,7 +942,10 @@ class GamesFragment : Fragment() {
                     .alpha(0f)
                     .setDuration(SuyuMotion.durationShort4(requireContext()))
                     .setInterpolator(SuyuMotion.emphasizedAccelerate(requireContext()))
-                    .withEndAction { binding.emptyState.isVisible = false }
+                    .withEndAction {
+                        val b = _binding ?: return@withEndAction
+                        b.emptyState.isVisible = false
+                    }
                     .start()
             }
         }
@@ -943,7 +967,11 @@ class GamesFragment : Fragment() {
         hasAnimatedEntrance = false
         brandAnimators.forEach { it.cancel() }
         brandAnimators.clear()
-        _binding?.let { BrandAnimation.stopShimmer(it.brandWordmarkText) }
+        _binding?.let {
+            BrandAnimation.stopShimmer(it.brandWordmarkText)
+            it.clearButton.animate().cancel()
+            it.emptyState.animate().cancel()
+        }
         _binding = null
     }
 
