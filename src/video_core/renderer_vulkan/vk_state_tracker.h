@@ -105,6 +105,21 @@ public:
         (*flags)[Dirty::StateEnable] = true;
     }
 
+    /// True when any dynamic-state dirty bit is set. Lets UpdateDynamicStates skip all ~25
+    /// per-state checks with one masked test on the flags bitset instead of touching each bit.
+    /// The mask covers every Vulkan dirty index plus the common rescale viewport/scissor bits.
+    bool AnyDynamicStateDirty() const noexcept {
+        static const std::bitset<256> kDynamicMask = [] {
+            std::bitset<256> m;
+            for (std::size_t i = static_cast<std::size_t>(VideoCommon::Dirty::RescaleViewports);
+                 i < static_cast<std::size_t>(Dirty::Last); ++i) {
+                m.set(i);
+            }
+            return m;
+        }();
+        return ((*flags) & kDynamicMask).any();
+    }
+
     bool TouchViewports() {
         const bool dirty_viewports = Exchange(Dirty::Viewports, false);
         const bool rescale_viewports = Exchange(VideoCommon::Dirty::RescaleViewports, false);
