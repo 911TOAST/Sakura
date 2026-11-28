@@ -154,6 +154,26 @@ class GamesFragment : Fragment() {
         return minOf(requested, widthBasedMaximum)
     }
 
+    /**
+     * Older builds stored GamesSortType as an Int; reading it as a String would throw a
+     * ClassCastException and crash the library screen on launch. Read defensively and, when a
+     * stale Int is found, replace it with the current default so the bad value is repaired.
+     */
+    private fun readSortTypeAsString(): String? {
+        val value = preferences.all[PREF_SORT_TYPE] ?: return null
+        return when (value) {
+            is String -> value
+            is Number -> {
+                preferences.edit { remove(PREF_SORT_TYPE) }
+                null
+            }
+            else -> {
+                preferences.edit { remove(PREF_SORT_TYPE) }
+                null
+            }
+        }
+    }
+
     private fun setCurrentViewType(type: Int) {
         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         val key = if (isLandscape) CarouselRecyclerView.CAROUSEL_VIEW_TYPE_LANDSCAPE else CarouselRecyclerView.CAROUSEL_VIEW_TYPE_PORTRAIT
@@ -471,7 +491,7 @@ class GamesFragment : Fragment() {
                 .setDuration(SuyuMotion.durationShort4(requireContext()))
                 .setInterpolator(SuyuMotion.emphasizedDecelerate(requireContext()))
                 .start()
-            currentFilter = stringToFilterId(preferences.getString(PREF_SORT_TYPE, null))
+            currentFilter = stringToFilterId(readSortTypeAsString())
 
             // Set the correct layout manager
             layoutManager = when (savedViewType) {
