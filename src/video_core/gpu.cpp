@@ -316,7 +316,9 @@ struct GPU::Impl {
 
     std::list<std::function<void()>> sync_requests;
     /// Number of entries in sync_requests, readable without sync_request_mutex.
-    std::atomic<u32> pending_sync_requests{};
+    /// alignas(64): written from the GPU thread and polled from other threads; keep it on its
+    /// own cache line so it does not share with sync_requests or current_sync_fence.
+    alignas(64) std::atomic<u32> pending_sync_requests{};
     std::atomic<u64> current_sync_fence{};
     u64 last_sync_fence{};
     std::mutex sync_request_mutex;

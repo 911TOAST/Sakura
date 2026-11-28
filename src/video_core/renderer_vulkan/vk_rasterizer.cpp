@@ -1393,7 +1393,15 @@ void RasterizerVulkan::UpdateDynamicStates(GraphicsPipeline* pipeline) {
         flags[Dirty::PrimitiveRestartEnable] = true;
     }
 
+    // Viewports always run: they also track ASR rescale jit state that has no dedicated flag.
     UpdateViewportsState(regs);
+
+    // Fast path: every remaining dynamic state is guarded by a dirty bit; when the whole
+    // dynamic-state mask is clean, none of the Update*() calls below would record anything.
+    if (!state_tracker.AnyDynamicStateDirty()) {
+        return;
+    }
+
     UpdateScissorsState(regs);
     UpdateDepthBias(regs);
     UpdateBlendConstants(regs);

@@ -88,7 +88,7 @@ void UploadImage(const Device& device, MemoryAllocator& allocator, Scheduler& sc
     };
     auto upload_buffer = allocator.CreateBuffer(upload_ci, MemoryUsage::Upload);
     std::ranges::copy(initial_contents, upload_buffer.Mapped().begin());
-    upload_buffer.Flush();
+    upload_buffer.Flush(0, initial_contents.size_bytes());
 
     const std::array<VkBufferImageCopy, 1> regions{{{
         .bufferOffset = 0,

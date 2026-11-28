@@ -19,8 +19,8 @@ namespace Vulkan {
 UpdateDescriptorQueue::UpdateDescriptorQueue(const Device& device_)
     : device{device_}
 {
-    payload_start = payload.data();
-    payload_cursor = payload.data();
+    payload_start = payload->data();
+    payload_cursor = payload->data();
 }
 
 UpdateDescriptorQueue::~UpdateDescriptorQueue() = default;
@@ -29,7 +29,7 @@ void UpdateDescriptorQueue::TickFrame() {
     if (++frame_index >= FRAMES_IN_FLIGHT) {
         frame_index = 0;
     }
-    payload_start = payload.data() + frame_index * FRAME_PAYLOAD_SIZE;
+    payload_start = payload->data() + frame_index * FRAME_PAYLOAD_SIZE;
     payload_cursor = payload_start;
 }
 

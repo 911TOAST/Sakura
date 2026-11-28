@@ -108,6 +108,26 @@ void SwizzleImpl(std::span<u8> output, std::span<const u8> input, u32 width, u32
             const u32 swizzled_row_base = offset_z + offset_y + swizzled_y;
             const u32 linear_row_base = linear_slice_base + line * pitch;
 
+#if defined(__GNUC__) || defined(__clang__)
+            if (line + 1 < height) {
+                // Prefetch the next row's first touch on both sides: the swizzled side jumps
+                // across GOBs between rows, so the next row's cache lines are almost never
+                // already resident from this row's walk.
+                const u32 next_y = line + 1 + origin_y;
+                const u32 next_block_y = next_y >> GOB_SIZE_Y_SHIFT;
+                const u32 next_offset_y = (next_block_y >> block_height) * block_size +
+                                          ((next_block_y & block_height_mask) << GOB_SIZE_SHIFT);
+                const u8* next_swizzled =
+                    TO_LINEAR ? input_data + offset_z + next_offset_y + pdep<SWIZZLE_Y_BITS>(next_y)
+                              : output_data + offset_z + next_offset_y +
+                                    pdep<SWIZZLE_Y_BITS>(next_y);
+                const u8* next_linear = (TO_LINEAR ? output_data : input_data) +
+                                        linear_slice_base + (line + 1) * pitch;
+                __builtin_prefetch(next_swizzled, TO_LINEAR ? 0 : 1, 1);
+                __builtin_prefetch(next_linear, TO_LINEAR ? 1 : 0, 1);
+            }
+#endif
+
             if constexpr (can_copy_segments) {
                 const u32 gobs = segment_bytes >> GOB_SIZE_X_SHIFT;
                 u32 x = 0;

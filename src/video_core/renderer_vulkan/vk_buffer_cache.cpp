@@ -250,7 +250,7 @@ public:
                                        VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, 0, write_barrier);
             });
         } else {
-            buffer.Flush();
+            buffer.Flush(0, size_bytes * num_first_offset_copies * num_quads);
         }
     }
 
