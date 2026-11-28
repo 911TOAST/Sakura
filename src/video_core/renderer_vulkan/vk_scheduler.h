@@ -565,8 +565,10 @@ private:
 
     /// Chunk accounting for WaitSerial. issued_serial is only advanced by the render thread,
     /// executed_serial only by the worker; both are observed by the present thread.
-    std::atomic<u64> issued_serial{0};
-    std::atomic<u64> executed_serial{0};
+    /// alignas(64): issued and executed are written by different threads and both read by the
+    /// present thread; without padding they share one cache line (false sharing).
+    alignas(64) std::atomic<u64> issued_serial{0};
+    alignas(64) std::atomic<u64> executed_serial{0};
     std::mutex serial_mutex;
     std::condition_variable serial_cv;
 

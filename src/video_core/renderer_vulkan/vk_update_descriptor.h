@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <variant>
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
@@ -89,7 +90,10 @@ private:
     DescriptorUpdateEntry* payload_cursor = nullptr;
     DescriptorUpdateEntry* payload_start = nullptr;
     const DescriptorUpdateEntry* upload_start = nullptr;
-    std::array<DescriptorUpdateEntry, PAYLOAD_SIZE> payload;
+    // Heap-allocated: the full payload is ~24 MiB (8 frames * 0x20000 * sizeof(entry)); keeping
+    // it inline used to bloat RasterizerVulkan (and every object containing it) by that amount.
+    std::unique_ptr<std::array<DescriptorUpdateEntry, PAYLOAD_SIZE>> payload{
+        std::make_unique<std::array<DescriptorUpdateEntry, PAYLOAD_SIZE>>()};
 };
 
 // TODO: should these be separate classes instead?

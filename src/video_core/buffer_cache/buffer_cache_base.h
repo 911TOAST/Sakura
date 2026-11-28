@@ -340,7 +340,7 @@ private:
     void ForEachBufferInRange(DAddr device_addr, u64 size, Func&& func) {
         const u64 page_end = Common::DivCeil(device_addr + size, CACHING_PAGESIZE);
         for (u64 page = device_addr >> CACHING_PAGEBITS; page < page_end;) {
-            const BufferId buffer_id = page_table[page];
+            const BufferId buffer_id = (*page_table)[page];
             if (!buffer_id) {
                 ++page;
                 continue;
@@ -522,7 +522,10 @@ private:
     bool immediately_free = false;
 #endif
 
-    std::array<BufferId, ((1ULL << 34) >> CACHING_PAGEBITS)> page_table;
+    // Heap-allocated: up to 4M entries; keeping it inline bloats every TranslationUnit that
+    // embeds the cache (e.g. inside the rasterizer) by that much stack/object size.
+    std::unique_ptr<std::array<BufferId, ((1ULL << 34) >> CACHING_PAGEBITS)>> page_table{
+        std::make_unique<std::array<BufferId, ((1ULL << 34) >> CACHING_PAGEBITS)>>()};
     Common::ScratchBuffer<u8> tmp_buffer;
 };
 
