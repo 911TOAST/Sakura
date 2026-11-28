@@ -1048,7 +1048,11 @@ FN_MAX_LIMIT_LIST
     /// Both the shader profile (vk_pipeline_cache.cpp) and the descriptor binding
     /// (pipeline_helper.h) must agree on this, so it lives here.
     bool NeedsManualShadowCompare() const noexcept {
-        return IsMali() && VK_VERSION_MAJOR(properties.properties.driverVersion) < 45;
+        // ARM Mali proprietary drivers before r45 mis-handle depth-compare sampling. Only
+        // match the ARM proprietary driver: Mesa PanVK also runs on Mali (vendorID 0x13B5)
+        // but reports a Mesa driver version (< 45), which would false-trigger here.
+        return properties.driver.driverID == VK_DRIVER_ID_ARM_PROPRIETARY &&
+               VK_VERSION_MAJOR(properties.properties.driverVersion) < 45;
     }
 
     bool IsMoltenVK() const noexcept {

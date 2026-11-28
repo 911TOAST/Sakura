@@ -749,7 +749,14 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                         ((static_cast<u64>(profile.support_geometry_streams ? 0U : 1U) << 0) ^
                          (static_cast<u64>(Settings::values.renderer_no_vertex_compaction.GetValue())
                           << 1) ^
-                         (static_cast<u64>(profile.force_uint_texel_buffers) << 2))
+                         (static_cast<u64>(profile.force_uint_texel_buffers) << 2) ^
+                         // Shadow-compare handling changes the emitted SPIR-V (manual dref
+                         // compare vs hardware compare-op samplers); keep stale cached shaders
+                         // from being paired with compare-disabled sampler bindings.
+                         (static_cast<u64>(Settings::values.shadow_compare_bypass.GetValue())
+                          << 3) ^
+                         (static_cast<u64>(Settings::values.shadow_compare_manual_flip.GetValue())
+                          << 4))
                             << 32 ^
                         static_cast<u64>(Shader::Serialize::InfoSerializationVersion);
 

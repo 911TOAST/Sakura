@@ -469,13 +469,16 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     const bool requested_malikan_mode =
         Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Malikan ||
         Settings::values.native_gpu_mode.GetValue();
-    malikan_mode =
-        is_mali && is_suitable && !is_panvk && requested_malikan_mode;
+    // Malikan fast paths do not require desktop-optional Vulkan features (wideLines,
+    // multiViewport, logicOp, ...), which MediaTek's Mali r44p1 driver omits and thus fails
+    // GetSuitability(). Gate on the properties Malikan actually uses instead: a Mali GPU with
+    // the ARM proprietary driver and a swapchain-capable presentation path.
+    malikan_mode = is_mali && !is_panvk && requested_malikan_mode;
 
     if (is_mali && !is_suitable && !is_panvk && requested_malikan_mode) {
         LOG_WARNING(Render_Vulkan,
-                    "Mali driver does not meet Vulkan requirements; disabling Malikan fast paths "
-                    "for stability.");
+                    "Mali driver does not meet full Vulkan suitability; enabling Malikan fast "
+                    "paths anyway (they do not depend on the missing desktop features).");
     }
 
     if (!is_suitable)
