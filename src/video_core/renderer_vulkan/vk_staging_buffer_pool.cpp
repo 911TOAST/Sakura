@@ -31,14 +31,14 @@ using namespace Common::Literals;
 
 // Minimum potential alignment of a Vulkan buffer; the effective max_alignment is the maximum of
 // this and the device's nonCoherentAtomSize / minUniformBufferOffsetAlignment /
-// minStorageBufferOffsetAlignment / minTexelBufferOffsetAlignment (not a hardcoded 256).
-constexpr VkDeviceSize MAX_ALIGNMENT = 256;
-
+// minStorageBufferOffsetAlignment / minTexelBufferOffsetAlignment / minMemoryMapAlignment.
+// No hardcoded 256-byte floor: that padded every small UBO/index upload by up to 255 wasted
+// bytes per draw on devices whose real alignment requirements are 64 or less (Mali).
 VkDeviceSize ComputeMaxAlignment(const Device& device) {
     const VkPhysicalDeviceProperties& properties = device.GetPhysical().GetProperties();
     return (std::max)(
-        {MAX_ALIGNMENT,
-         static_cast<VkDeviceSize>(properties.limits.nonCoherentAtomSize),
+        {static_cast<VkDeviceSize>(properties.limits.nonCoherentAtomSize),
+         static_cast<VkDeviceSize>(properties.limits.minMemoryMapAlignment),
          static_cast<VkDeviceSize>(properties.limits.minUniformBufferOffsetAlignment),
          static_cast<VkDeviceSize>(properties.limits.minStorageBufferOffsetAlignment),
          static_cast<VkDeviceSize>(properties.limits.minTexelBufferOffsetAlignment)});
