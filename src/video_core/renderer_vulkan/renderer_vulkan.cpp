@@ -453,7 +453,7 @@ vk::Buffer RendererVulkan::RenderToBuffer(std::span<const Tegra::FramebufferConf
     scheduler.Finish();
 
     // Copy backing image data to the capture buffer
-    dst_buffer.Invalidate();
+    dst_buffer.Invalidate(0, dst_buffer.Mapped().size_bytes());
     return dst_buffer;
 }
 
@@ -500,7 +500,7 @@ std::vector<u8> RendererVulkan::GetAppletCaptureBuffer() {
     scheduler.Finish();
 
     // Swizzle image data to the capture buffer
-    dst_buffer.Invalidate();
+    dst_buffer.Invalidate(0, dst_buffer.Mapped().size_bytes());
     Tegra::Texture::SwizzleTexture(out, dst_buffer.Mapped(), BytesPerPixel, LinearWidth,
                                    LinearHeight, LinearDepth, BlockHeight, BlockDepth);
 
