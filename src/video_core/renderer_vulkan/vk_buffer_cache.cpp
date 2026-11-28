@@ -515,7 +515,7 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     // are the graphics/compute/transfer stages and indirect draws; on Mali the scheduler's own
     // upload-completion barrier already uses exactly this narrower mask, so non-upload copies
     // match it instead of syncing every driver stream.
-    const VkPipelineStageFlags write_dst_stage =
+    static constexpr VkPipelineStageFlags write_dst_stage =
         vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
     for (size_t i = 0; i < copies.size(); i += 8) {
         std::array<VkBufferCopy, 8> q{};
@@ -530,7 +530,7 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
         } else {
             const bool first = barrier && i == 0;
             const bool last = barrier && i + n == copies.size();
-            scheduler.Record([src_buffer, dst_buffer, q, n, first, last, write_dst_stage](
+            scheduler.Record([src_buffer, dst_buffer, q, n, first, last](
                                  vk::CommandBuffer cmdbuf) {
                 if (first) {
                     cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
@@ -576,9 +576,9 @@ void BufferCacheRuntime::PostCopyBarrier() {
     // Transfer stages are not legal in an in-render-pass pipeline barrier (VUID 07892).
     scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
     // Same destination scope as the CopyBuffer write barrier (see above).
-    const VkPipelineStageFlags write_dst_stage =
+    static constexpr VkPipelineStageFlags write_dst_stage =
         vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
-    scheduler.Record([write_dst_stage](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([](vk::CommandBuffer cmdbuf) {
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, write_dst_stage, 0, WRITE_BARRIER);
     });
 }
