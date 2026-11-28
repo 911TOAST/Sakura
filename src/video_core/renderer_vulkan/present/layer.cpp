@@ -114,14 +114,16 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
 
     // Finish any pending renderpass
     scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::PresentFilter);
-    scheduler.Wait(resource_ticks[image_index]);
+    if (!use_accelerated) {
+        // Only the CPU-upload path touches raw_images[image_index]; wait for its previous
+        // frame's use there. The accelerated path never touches that slot, so waiting on the
+        // tick would stall presentation for work that does not matter.
+        scheduler.Wait(resource_ticks[image_index]);
+        UpdateRawImage(framebuffer, image_index);
+    }
     SCOPE_EXIT {
         resource_ticks[image_index] = scheduler.CurrentTick();
     };
-
-    if (!use_accelerated) {
-        UpdateRawImage(framebuffer, image_index);
-    }
 
     VkImage source_image = texture_info ? texture_info->image : *raw_images[image_index];
     VkImageView source_image_view =

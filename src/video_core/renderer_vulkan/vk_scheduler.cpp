@@ -724,7 +724,7 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
         query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
         query_cache->NotifySegment(false);
 
-        Record([has_transform_feedback = device.IsExtTransformFeedbackSupported()](
+        Record([used_transform_feedback = pass_used_transform_feedback](
                   vk::CommandBuffer cmdbuf) {
             // The render pass declares its own exit dependency (subpass 0 -> VK_SUBPASS_EXTERNAL),
             // which already makes every attachment write visible to all later commands. The
@@ -732,7 +732,7 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
             // that dependency, and on a tiler it forced a resolve/writeback of every attachment at
             // every pass end (up to 25 MiB at 1220x2712 for colour plus depth) for no pixels.
             cmdbuf.EndRenderPass();
-            if (has_transform_feedback) {
+            if (used_transform_feedback) {
                 static constexpr VkMemoryBarrier XFB_OUTPUT_BARRIER{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -744,6 +744,7 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
                                        0, XFB_OUTPUT_BARRIER);
             }
         });
+        pass_used_transform_feedback = false;
 
         state.renderpass = VkRenderPass{};
         state.renderpass_is_clear = false;

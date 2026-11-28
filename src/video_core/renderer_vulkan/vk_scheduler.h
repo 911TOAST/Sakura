@@ -131,6 +131,13 @@ public:
         return state.renderpass != VK_NULL_HANDLE;
     }
 
+    /// Records that the current render pass emits transform-feedback writes. The end-of-pass
+    /// XFB -> vertex-input/transfer barrier is only recorded when this was set, so passes that
+    /// never ran transform feedback skip it.
+    void NotifyTransformFeedback() noexcept {
+        pass_used_transform_feedback = true;
+    }
+
     /// Update the pipeline to the current execution context.
     bool UpdateGraphicsPipeline(GraphicsPipeline* pipeline);
 
@@ -266,6 +273,9 @@ public:
     }
 
     std::mutex submit_mutex;
+
+    /// True when transform feedback was recorded inside the currently open render pass.
+    bool pass_used_transform_feedback = false;
 
 private:
     class Command {
