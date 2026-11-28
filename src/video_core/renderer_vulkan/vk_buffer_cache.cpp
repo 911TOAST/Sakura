@@ -8,6 +8,7 @@
 #include <array>
 #include <cstring>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
@@ -173,7 +174,15 @@ public:
             return;
         }
 
-        scheduler.Finish();
+        // Do NOT call scheduler.Finish() here: draining the entire CPU/GPU pipeline synchronously
+        // mid-frame stalls every already-recorded draw and blocks all subsequent frames. Instead,
+        // retire the old buffer into a deferred-deletion queue tagged with the current scheduler
+        // tick; it is destroyed only once the GPU can no longer be reading it. Allocate the new
+        // buffer immediately and record the populate/copy without waiting.
+        ReapRetiredBuffers();
+        if (buffer) {
+            retired_buffers.emplace_back(std::move(buffer), scheduler.CurrentTick());
+        }
 
         num_indices = num_indices_;
         index_type = IndexTypeFromNumElements(device, num_indices);
@@ -275,6 +284,17 @@ protected:
     u32 num_indices = 0;
     /// Null when standalone; set so quad binds share the runtime's index-bind dedup.
     BufferCacheRuntime* owner = nullptr;
+
+    /// Old buffers retired on growth, kept alive until the GPU tick recorded at retire time has
+    /// completed (scheduler.IsFree), then reaped. Replaces the synchronous scheduler.Finish().
+    std::vector<std::pair<vk::Buffer, u64>> retired_buffers;
+
+    void ReapRetiredBuffers() {
+        auto& retired = retired_buffers;
+        const auto it = std::remove_if(retired.begin(), retired.end(),
+                                       [this](const auto& entry) { return scheduler.IsFree(entry.second); });
+        retired.erase(it, retired.end());
+    }
 };
 
 class QuadArrayIndexBuffer : public QuadIndexBuffer {
@@ -496,9 +516,7 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     // upload-completion barrier already uses exactly this narrower mask, so non-upload copies
     // match it instead of syncing every driver stream.
     const VkPipelineStageFlags write_dst_stage =
-        device.IsMali() ? (vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER |
-                           VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT)
-                        : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
     for (size_t i = 0; i < copies.size(); i += 8) {
         std::array<VkBufferCopy, 8> q{};
         const size_t n = std::min(q.size(), copies.size() - i);
@@ -559,9 +577,7 @@ void BufferCacheRuntime::PostCopyBarrier() {
     scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
     // Same destination scope as the CopyBuffer write barrier (see above).
     const VkPipelineStageFlags write_dst_stage =
-        device.IsMali() ? (vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER |
-                           VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT)
-                        : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
     scheduler.Record([write_dst_stage](vk::CommandBuffer cmdbuf) {
         cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, write_dst_stage, 0, WRITE_BARRIER);
     });
