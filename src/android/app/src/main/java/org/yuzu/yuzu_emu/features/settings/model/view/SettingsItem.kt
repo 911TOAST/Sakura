@@ -793,6 +793,13 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
+                    BooleanSetting.RENDERER_NO_GPU_ROBUST_ACCESS,
+                    titleId = R.string.renderer_no_gpu_robust_access,
+                    descriptionId = R.string.renderer_no_gpu_robust_access_description
+                )
+            )
+            put(
+                SwitchSetting(
                     BooleanSetting.RENDERER_UINT_TEXEL_BUFFERS,
                     titleId = R.string.renderer_uint_texel_buffers,
                     descriptionId = R.string.renderer_uint_texel_buffers_description

@@ -466,6 +466,12 @@ struct Values {
     SwitchableSetting<bool> renderer_no_vertex_compaction{linkage, false,
                                                           "renderer_no_vertex_compaction",
                                                           Category::RendererDebug};
+    // Opt-in performance toggle: disable Vulkan robustBufferAccess / robustImageAccess so Mali
+    // skips per-access bounds checks in shaders. Lower ALU use and register pressure, but OOB
+    // buffer/image reads may fault or corrupt instead of returning zero — per-game only.
+    SwitchableSetting<bool> renderer_no_gpu_robust_access{linkage, false,
+                                                          "renderer_no_gpu_robust_access",
+                                                          Category::RendererDebug};
     // Workaround for drivers (ARM Mali r44) that fail texel-buffer type punning — the one
     // FauxVkTest check they fail. Texture buffers are then declared R32ui in SPIR-V, fetched as
     // integers and bitcast to float in-shader, and every bound view is forced to R32_UINT, so no

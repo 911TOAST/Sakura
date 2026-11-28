@@ -1506,6 +1506,14 @@ void Device::RemoveUnsuitableExtensions() {
     RemoveExtensionFeatureIfUnsuitable(extensions.robustness_2, features.robustness2,
                                        robustness2_extension_name);
 
+    // Optional opt-out (renderer_no_gpu_robust_access): drop the core robustBufferAccess feature
+    // and the VK_EXT_image_robustness extension so drivers (notably Mali) skip per-access bounds
+    // checks in shaders. Unsafe for titles that rely on OOB reads returning zero.
+    if (Settings::values.renderer_no_gpu_robust_access.GetValue()) {
+        features.features.robustBufferAccess = VK_FALSE;
+        features.robust_image_access.robustImageAccess = VK_FALSE;
+    }
+
     // Image robustness
     extensions.robust_image_access = features.robust_image_access.robustImageAccess;
     RemoveExtensionFeatureIfUnsuitable(extensions.robust_image_access,
