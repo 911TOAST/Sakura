@@ -1712,23 +1712,6 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
                                         [[maybe_unused]] u64 total_size_bytes,
                                         [[maybe_unused]] std::span<BufferCopy> copies) {
     if constexpr (USE_MEMORY_MAPS) {
-        // Zero-copy UMA path: on an integrated GPU the guest buffer lives in mapped coherent
-        // memory, so read guest memory straight into it. No staging allocation, no
-        // vkCmdCopyBuffer and no TileFlowBreak::BufferCopy render-pass split.
-        if (runtime.UseUmaZeroCopy() && buffer.IsDirectWritable()) {
-            std::span<u8> mapped = buffer.MappedData();
-            for (const BufferCopy& copy : copies) {
-                const DAddr device_addr = buffer.CpuAddr() + copy.dst_offset;
-                if (Settings::values.enable_gpu_buffer_readback.GetValue()) {
-                    DownloadBufferMemory(buffer, device_addr, copy.size);
-                }
-                device_memory.ReadBlockUnsafe(device_addr, mapped.data() + copy.dst_offset,
-                                              copy.size);
-                buffer.FlushRange(copy.dst_offset, copy.size);
-                buffer.MarkUsage(copy.dst_offset, copy.size);
-            }
-            return;
-        }
         auto upload_staging = runtime.UploadStagingBuffer(total_size_bytes);
         const std::span<u8> staging_pointer = upload_staging.mapped_span;
         for (BufferCopy& copy : copies) {
@@ -1773,16 +1756,6 @@ void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_
     BufferId buffer_id = FindBuffer(dest_address, static_cast<u32>(copy_size));
     auto& buffer = slot_buffers[buffer_id];
     SynchronizeBuffer(buffer, dest_address, static_cast<u32>(copy_size));
-
-    // Zero-copy UMA path: write straight into the mapped guest buffer (see MappedUploadMemory).
-    if (runtime.UseUmaZeroCopy() && buffer.IsDirectWritable()) {
-        const u64 offset = buffer.Offset(dest_address);
-        const std::span<u8> mapped = buffer.MappedData();
-        std::memcpy(mapped.data() + offset, inlined_buffer.data(), copy_size);
-        buffer.FlushRange(offset, copy_size);
-        buffer.MarkUsage(offset, copy_size);
-        return;
-    }
 
     if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
         auto upload_staging = runtime.UploadStagingBuffer(copy_size);

@@ -46,21 +46,6 @@ public:
 
     void MarkUsage(u64 offset, u64 size) noexcept;
 
-    /// True when CPU can write buffer contents directly through the persistent mapping
-    /// (renderer_uma_zero_copy on an integrated GPU). Writes must be followed by FlushRange.
-    [[nodiscard]] bool IsDirectWritable() const noexcept {
-        return !is_null && buffer.IsHostVisible();
-    }
-
-    [[nodiscard]] std::span<u8> MappedData() noexcept {
-        return buffer.Mapped();
-    }
-
-    /// Cache-maintains a directly written range. No-op on HOST_COHERENT memory.
-    void FlushRange(u64 offset, u64 size) {
-        buffer.Flush(static_cast<VkDeviceSize>(offset), static_cast<VkDeviceSize>(size));
-    }
-
     void ResetUsageTracking() noexcept {
         tracker.Reset();
     }
@@ -139,12 +124,6 @@ public:
     [[nodiscard]] StagingBufferRef DownloadStagingBuffer(size_t size, bool deferred = false);
 
     bool CanReorderUpload(Buffer& buffer, std::span<const VideoCommon::BufferCopy> copies);
-
-    /// True when guest buffers are allocated in DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT memory
-    /// (renderer_uma_zero_copy on an integrated GPU) so uploads can bypass staging copies.
-    [[nodiscard]] bool UseUmaZeroCopy() const noexcept {
-        return uma_zero_copy;
-    }
 
     void FreeDeferredStagingBuffer(StagingBufferRef& ref);
 
@@ -236,7 +215,6 @@ private:
     // Render-thread state for copies that deliberately omit their own post-copy barrier.
     bool pending_copy_barrier = false;
     bool limit_dynamic_storage_buffers = false;
-    bool uma_zero_copy = false;
     u32 max_dynamic_storage_buffers = (std::numeric_limits<u32>::max)();
 
     // Last-bound index buffer dedup. An identical BindIndexBuffer with no intervening bind is
