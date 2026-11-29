@@ -107,6 +107,27 @@ public:
         return configure_func(this, is_indexed);
     }
 
+    /// Re-checks the guest texture/sampler descriptor handles this pipeline last bound. Constant-
+    /// buffer DATA writes do not bump register_epoch (Maxwell3D::CallMethod skips them on purpose,
+    /// because they usually only rewrite buffer contents), so a game that swaps just a texture
+    /// handle inside a const buffer would otherwise let the draw-state cache rebind the previous
+    /// frame's descriptor set. Instead of the full Configure chain this only re-reads the handle
+    /// words themselves (a handful of u32 loads) and reports whether any of them moved. Must be
+    /// called on the GPU thread, like Configure.
+    bool DescriptorHandlesUnchanged() {
+        if (descriptor_handle_addresses.empty()) {
+            return true;
+        }
+        for (size_t i = 0; i < descriptor_handle_addresses.size(); ++i) {
+            if (gpu_memory->Read<u32>(descriptor_handle_addresses[i]) !=
+                descriptor_handle_values[i]) {
+                // Configure repopulates both lists with the fresh handles on the next full pass.
+                return false;
+            }
+        }
+        return true;
+    }
+
     [[nodiscard]] GraphicsPipeline* Next(const GraphicsPipelineCacheKey& current_key) noexcept {
         if (key == current_key) {
             return this;
@@ -179,6 +200,11 @@ private:
     u32 num_descriptor_entries{};
     size_t num_image_elements{};
     u32 num_textures{};
+    /// Guest addresses and last-read values of every texture/sampler descriptor handle word this
+    /// pipeline reads out of const buffers, refreshed by ConfigureImpl. See
+    /// DescriptorHandlesUnchanged for why the draw-state cache needs them.
+    std::vector<GPUVAddr> descriptor_handle_addresses;
+    std::vector<u32> descriptor_handle_values;
     bool fragment_has_color0_output{};
     /// Set by ConfigureImpl when this draw samples an active render target and therefore has to
     /// use the framebuffer's GENERAL render pass variant.

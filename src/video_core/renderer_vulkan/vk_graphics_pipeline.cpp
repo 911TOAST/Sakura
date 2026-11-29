@@ -378,6 +378,12 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
 
     const auto& regs{maxwell3d->regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
+    // Snapshot every guest descriptor handle word we read, so the draw-state reuse check in the
+    // rasterizer can detect CB content changes that register_epoch deliberately ignores.
+    descriptor_handle_addresses.clear();
+    descriptor_handle_values.clear();
+    descriptor_handle_addresses.reserve(num_image_elements + num_textures);
+    descriptor_handle_values.reserve(num_image_elements + num_textures);
     const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         const Shader::Info& info{stage_infos[stage]};
         buffer_cache.UnbindGraphicsStorageBuffers(stage);
@@ -407,10 +413,17 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     const u32 rhs_raw{gpu_memory->Read<u32>(separate_addr)
                                       << desc.secondary_shift_left};
                     const u32 raw{lhs_raw | rhs_raw};
+                    descriptor_handle_addresses.push_back(addr);
+                    descriptor_handle_values.push_back(lhs_raw);
+                    descriptor_handle_addresses.push_back(separate_addr);
+                    descriptor_handle_values.push_back(rhs_raw);
                     return TexturePair(raw, via_header_index);
                 }
             }
-            return TexturePair(gpu_memory->Read<u32>(addr), via_header_index);
+            const u32 raw{gpu_memory->Read<u32>(addr)};
+            descriptor_handle_addresses.push_back(addr);
+            descriptor_handle_values.push_back(raw);
+            return TexturePair(raw, via_header_index);
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {

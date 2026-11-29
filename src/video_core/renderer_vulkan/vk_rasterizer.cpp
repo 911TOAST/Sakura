@@ -281,7 +281,13 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
                            cached_topology == maxwell3d->draw_manager.draw_state.topology &&
                            cached_register_epoch == maxwell3d->register_epoch &&
                            cached_invalidation_epoch == invalidation_epoch &&
-                           cached_renderpass_serial == scheduler.RenderPassSerial();
+                           cached_renderpass_serial == scheduler.RenderPassSerial() &&
+                           // register_epoch deliberately ignores const-buffer DATA writes, and
+                           // texture/sampler handles live inside const buffers. Re-read just
+                           // those handle words so a game that swaps only a texture handle
+                           // between two otherwise identical draws cannot reuse the previous
+                           // frame's descriptor set (material-swap corruption otherwise).
+                           cached_pipeline->DescriptorHandlesUnchanged();
     }
     if (!reuse_draw_state) {
         // The cache mutexes guard the CPU thread writing into guest memory the two caches track.
