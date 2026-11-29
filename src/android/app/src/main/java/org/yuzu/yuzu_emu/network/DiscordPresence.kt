@@ -11,63 +11,47 @@ import okhttp3.WebSocketListener
 import org.json.JSONArray
 import org.json.JSONObject
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
-import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 import org.yuzu.yuzu_emu.features.settings.model.StringSetting
+import org.yuzu.yuzu_emu.utils.GameMetadata
 import org.yuzu.yuzu_emu.utils.Log
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * Discord Rich Presence for Android, over three transports.
+ * Discord Rich Presence for Android, over the Discord account (OAuth) transport.
  *
- * There is no single "right" way to publish presence from Android, so the transport is a choice:
+ * There is no single "right" way to publish presence from Android; the one chosen here is the
+ * only one that is both lawful and needs nothing from the user: a one-tap authorisation in the
+ * browser (PKCE, scopes `openid identify sdk.social_layer_presence`) returns an access token
+ * with which the gateway is authenticated as "Bearer <token>". The presence lands on the
+ * player's own profile with no pasted credential, and any public image URL is registered on the
+ * fly as an application asset. See [DiscordOAuth].
  *
- * [Mode.SOCIAL_SDK] is Discord's official path. Only the public Application ID is needed and the
- * presence lands on the player's own profile, because the Discord app installed on the device does
- * the publishing. It requires `discord_partner_sdk.aar` and the app to be registered with the
- * Social SDK enabled, so it is negotiated at runtime rather than compiled against.
- *
- * [Mode.ACCOUNT_TOKEN] authenticates the gateway as the player's own account. This is what
- * Kizzy-style apps do; it also sets the player's own presence, needs no Discord app, and is a
- * self-bot, which Discord's Terms forbid. The user is warned in the UI and chooses it anyway.
- *
- * [Mode.BOT_TOKEN] is lawful but publishes on a bot account, visible only to members of a guild
- * the bot has been invited to.
+ * The presence itself is not configurable: it is always the running game — title, cover art and
+ * an elapsed timer — published by the signed-in account.
  *
  * The token is read from settings on connect and is never logged, stored here, or written
  * anywhere else.
  */
 object DiscordPresence {
-    enum class Mode(val stored: Int) {
-        SOCIAL_SDK(0),
-        ACCOUNT_TOKEN(1),
-        BOT_TOKEN(2);
-
-        companion object {
-            fun fromStored(value: Int): Mode = values().firstOrNull { it.stored == value } ?: SOCIAL_SDK
-        }
-    }
-
-    private const val GATEWAY_URL = "wss://gateway.discord.gg/?v=10&encoding=json"
+    private const val GATEWAY_URL = "wss://gateway.discord.gg/?v=9&encoding=json"
 
     /**
      * The project's own registered Discord application ("Sakura").
      *
      * An Application ID is a public identifier, not a credential: it is the value that appears in
-     * every invite and OAuth link. Baking it in means Social SDK mode works out of the box, and the
+     * every invite and OAuth link. Baking it in means the presence carries the right application
+     * context with no setup, and
      * settings field stays as an override for anyone who wants their own app and its assets.
      */
     const val DEFAULT_APPLICATION_ID = "1568619623023255604"
 
-    // Bot and account tokens are both three dot-separated segments. Checking the shape keeps an
-    // obviously wrong paste (a client secret is a single 32-character segment) from producing an
-    // authentication loop the user cannot read.
-    private const val MIN_TOKEN_LENGTH = 50
-
-    // User-account identify requires a capability bitfield; 16381 is the set every self-bot client
-    // sends and is what the gateway expects for a plain presence-only session.
-    private const val ACCOUNT_CAPABILITIES = 16381
+    // The OAuth session identifies as the embedded client; these are its capability and intent
+    // bitfields (dedupe user objects, prioritised ready, auto call/lobby connect).
+    private const val OAUTH_CAPABILITIES = (1 shl 4) or (1 shl 5) or (1 shl 12) or (1 shl 16)
+    private const val OAUTH_INTENTS = (1 shl 12) or (1 shl 18) or (1 shl 19) or (1 shl 22) or
+        (1 shl 23) or (1 shl 27) or (1 shl 28) or (1 shl 29)
 
     private const val OP_DISPATCH = 0
     private const val OP_HEARTBEAT = 1
@@ -77,6 +61,9 @@ object DiscordPresence {
     private const val OP_INVALID_SESSION = 9
     private const val OP_HELLO = 10
     private const val OP_HEARTBEAT_ACK = 11
+
+    /** How long to wait before re-sending a presence whose art was registered moments ago. */
+    private const val ASSET_REFRESH_DELAY_MS = 5000L
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -103,6 +90,14 @@ object DiscordPresence {
     @Volatile
     private var sessionTitle: String? = null
 
+    /** Canonical hex title id of the running game, or blank; used for automatic box art. */
+    @Volatile
+    private var sessionTitleId: String? = null
+
+    /** Path of the running game's file; the icon is extracted from it for the presence art. */
+    @Volatile
+    private var sessionGamePath: String? = null
+
     @Volatile
     private var desiredTitle: String? = null
 
@@ -112,9 +107,6 @@ object DiscordPresence {
     @Volatile
     private var customisation: PresenceCustomization = PresenceCustomization.DEFAULT
 
-    @Volatile
-    private var mode: Mode = Mode.SOCIAL_SDK
-
     // ---- gateway state -----------------------------------------------------
 
     @Volatile
@@ -122,6 +114,9 @@ object DiscordPresence {
 
     @Volatile
     private var heartbeatFuture: java.util.concurrent.ScheduledFuture<*>? = null
+
+    @Volatile
+    private var assetRefreshFuture: java.util.concurrent.ScheduledFuture<*>? = null
 
     @Volatile
     private var sequence: Long? = null
@@ -135,34 +130,54 @@ object DiscordPresence {
     @Volatile
     private var closedByUs = false
 
-    private val socialSdk = SocialSdkBridge()
+    /** Set when a heartbeat is on the wire, cleared by the gateway's ack or a disconnect. */
+    @Volatile
+    private var awaitingHeartbeatAck = false
+
+    // Access token for the current OAuth session, held only in memory so the gateway listener can
+    // authenticate and assets can be registered. Cleared with the connection.
+    @Volatile
+    private var oauthToken: String? = null
 
     // ---- public surface ----------------------------------------------------
+
+    /** What the presence would say right now, for the page's live preview. */
+    data class Preview(
+        val title: String?,
+        val titleId: String?,
+        val accountName: String?
+    )
+
+    fun livePreview(): Preview = Preview(
+        title = sessionTitle,
+        titleId = sessionTitleId,
+        accountName = DiscordOAuth.account()?.displayName?.takeIf { it.isNotBlank() }
+    )
 
     fun status(): String = lastStatus
 
     fun isEnabled(): Boolean = BooleanSetting.DISCORD_RICH_PRESENCE.getBoolean()
 
-    fun currentMode(): Mode = Mode.fromStored(IntSetting.DISCORD_PRESENCE_MODE.getInt())
-
-    /** True when the official transport can actually run on this build/device. */
-    fun isSocialSdkAvailable(): Boolean = socialSdk.isAvailable
-
     /**
      * Called when the emulated session starts or stops. [title] is the game's display name, or
-     * null when no game is running.
+     * null when no game is running; [titleId] is the game's canonical hex title id when known.
      */
-    fun onSessionGameChanged(title: String?) {
+    fun onSessionGameChanged(title: String?, titleId: String? = null, gamePath: String? = null) {
         sessionTitle = title
+        sessionTitleId = titleId?.takeIf { it.isNotBlank() && it != "0" }
+        sessionGamePath = gamePath?.takeIf { it.isNotBlank() }
         if (title.isNullOrBlank()) {
-            disconnect()
+            // The game is gone: forget the title so the next launch restarts the elapsed timer,
+            // and any connect still queued sees no game and does nothing.
+            disconnectInternal(keepTitle = false)
+            publish("Disconnected")
             return
         }
         if (!isEnabled()) {
             publish("Rich Presence is off")
             return
         }
-        connect(title)
+        scheduleConnect()
     }
 
     /**
@@ -171,16 +186,24 @@ object DiscordPresence {
      */
     fun reconnectWithCurrentSettings() {
         disconnectInternal(keepTitle = true)
-        val title = sessionTitle
         if (!isEnabled()) {
             publish("Rich Presence is off")
             return
         }
-        if (title.isNullOrBlank()) {
+        if (sessionTitle.isNullOrBlank()) {
             publish("No game running; settings saved")
             return
         }
-        connect(title)
+        scheduleConnect()
+    }
+
+    /**
+     * All of connect()'s real work blocks (token refresh, HTTP) or uses the gateway, and the
+     * callers above run on the main thread; the scheduler thread must own it all, or a due token
+     * refresh becomes an NetworkOnMainThreadException on the game-start path.
+     */
+    private fun scheduleConnect() {
+        scheduler.execute { connect() }
     }
 
     fun disconnect() {
@@ -190,74 +213,108 @@ object DiscordPresence {
         publish("Disconnected")
     }
 
-    // ---- dispatch ---------------------------------------------------------
-
-    private fun connect(title: String) {
-        customisation = PresenceCustomization.load()
-        mode = currentMode()
-        desiredTitle = customisation.name.ifBlank { title }.take(128)
-        startedAt = System.currentTimeMillis()
-
-        when (mode) {
-            Mode.SOCIAL_SDK -> connectSocialSdk()
-            Mode.ACCOUNT_TOKEN, Mode.BOT_TOKEN -> connectGateway()
-        }
+    /**
+     * One-tap setup: called by the Discord page once the browser authorisation round-trip has
+     * produced tokens. Connects immediately, so the presence starts without any further step.
+     */
+    fun onSignedIn() {
+        reconnectWithCurrentSettings()
     }
 
-    private fun connectSocialSdk() {
-        // Empty field means "use the built-in application", not "misconfigured".
-        val applicationId =
-            StringSetting.DISCORD_APPLICATION_ID.getString().trim().ifEmpty { DEFAULT_APPLICATION_ID }
-        if (!socialSdk.isAvailable) {
-            // Not an error the user can fix from the UI, so say exactly what is missing.
-            publish("Social SDK unavailable: bundle discord_partner_sdk.aar")
+    /** Removes the stored authorisation and clears the presence. */
+    fun onSignedOut() {
+        DiscordOAuth.clearSession()
+        disconnectInternal(keepTitle = true)
+        publish("Signed out of Discord")
+    }
+
+    // ---- dispatch ---------------------------------------------------------
+
+    private fun connect() {
+        val title = sessionTitle
+        // A connect can be queued behind the game that started it stopping; in that window the
+        // honest answer is to do nothing rather than publish a game that no longer runs.
+        if (title.isNullOrBlank() || !isEnabled()) {
             return
         }
-        val ok = socialSdk.connect(applicationId)
-        if (!ok) {
-            publish("Social SDK: could not reach the Discord app")
+        // The presence is never user-configured: it is always the running game. The headline is
+        // the game title, the large image falls back to the game's cover art, and where an
+        // account is signed in, its display name fills the state line.
+        // The elapsed time survives a reconnect (same game still running) but restarts with a
+        // new session; disconnectInternal(keepTitle = false) clears desiredTitle on game stop.
+        if (title != desiredTitle || startedAt == 0L) {
+            startedAt = System.currentTimeMillis()
+        }
+        desiredTitle = title.take(128)
+        // The state line is constant branding, and the button points at the project. The
+        // signed-in display name still shows in the READY status message on the settings page.
+        customisation = PresenceCustomization(
+            state = "using Sakura emulator",
+            button1Label = "View on GitHub",
+            button1Url = "https://github.com/911TOAST/Sakura"
+        )
+
+        connectOAuth()
+    }
+
+    private fun connectOAuth() {
+        val token = DiscordOAuth.validAccessToken()
+        if (token.isNullOrBlank()) {
+            publish("Discord session expired; sign in again")
             return
         }
-        refreshSocialSdkPresence()
-        publish("Publishing via Social SDK (official)")
+        oauthToken = token
+        connectGateway()
+        // connectGateway publishes "Connecting…"; the sign-in identity is shown in the READY
+        // message, once the gateway confirms the session really works.
     }
 
     private fun connectGateway() {
-        val token = StringSetting.DISCORD_TOKEN.getString()
-        if (token.isBlank()) {
-            publish(if (mode == Mode.BOT_TOKEN) "Bot mode: token missing" else "Account mode: token missing")
-            return
-        }
-        if (token.length < MIN_TOKEN_LENGTH || token.count { it == '.' } != 2) {
-            // Says nothing about the value: a partially pasted or wrong-kind token must not be
-            // echoed into a log the user may share.
-            publish("Token is not shaped like a Discord token")
-            Log.error("[DiscordPresence] token rejected by shape check")
+        val token = oauthToken ?: run {
+            publish("Discord session expired; sign in again")
             return
         }
 
         closedByUs = false
         val request = Request.Builder().url(GATEWAY_URL).build()
         socket = httpClient.newWebSocket(request, GatewayListener(token))
-        publish(
-            if (mode == Mode.BOT_TOKEN) "Connecting as bot…" else "Connecting as account (self-bot)…"
-        )
+        publish("Connecting via Discord account…")
     }
 
     private fun disconnectInternal(keepTitle: Boolean) {
         synchronized(lock) {
+            // Closing the socket alone leaves the last activity showing until Discord times the
+            // session out; an explicit empty presence clears it while the connection is still
+            // there, so "always disconnect" means now, not in a minute.
+            socket?.takeIf { ready }?.send(
+                JSONObject()
+                    .put("op", OP_PRESENCE_UPDATE)
+                    .put(
+                        "d",
+                        JSONObject()
+                            .put("since", JSONObject.NULL)
+                            .put("activities", JSONArray())
+                            .put("status", "invisible")
+                            .put("afk", false)
+                    )
+                    .toString()
+            )
             if (!keepTitle) {
                 desiredTitle = null
                 sessionTitle = null
             }
             ready = false
+            awaitingHeartbeatAck = false
             closedByUs = true
             heartbeatFuture?.cancel(false)
             heartbeatFuture = null
+            assetRefreshFuture?.cancel(false)
+            assetRefreshFuture = null
             socket?.close(1000, null)
             socket = null
         }
-        socialSdk.disconnect()
+        oauthToken = null
+        DiscordAssetRegistrar.clearCache()
     }
 
     private fun publish(message: String) {
@@ -265,110 +322,13 @@ object DiscordPresence {
         statusListener?.invoke(message)
     }
 
-    // ---- Social SDK (reflective) ------------------------------------------
-
-    /**
-     * Adapter for `discord_partner_sdk.aar`.
-     *
-     * The SDK is a native library shipped as an AAR and cannot be vendored here, so it is looked
-     * up reflectively: with the AAR in `app/libs` these calls reach the real bindings, and without
-     * it every entry point reports unavailable instead of failing the build or crashing. Method
-     * names are matched case- and underscore-insensitively because the Java binding has shipped
-     * with both `SetApplicationId` and `setApplicationId` spellings.
-     */
-    private class SocialSdkBridge {
-        private var client: Any? = null
-        private var activityClass: Class<*>? = null
-
-        val isAvailable: Boolean
-            get() = runCatching { Class.forName(CLIENT_CLASS) }.isSuccess
-
-        fun connect(applicationId: String): Boolean {
-            return runCatching {
-                if (client == null) {
-                    val clazz = Class.forName(CLIENT_CLASS)
-                    client = clazz.getDeclaredConstructor().newInstance()
-                    activityClass = Class.forName(ACTIVITY_CLASS)
-                }
-                val idValue: Any = applicationId.toLongOrNull() ?: applicationId
-                invoke(client, arrayOf("setApplicationId"), arrayOf(idValue))
-                true
-            }.getOrElse {
-                Log.error("[DiscordPresence] Social SDK connect failed: ${it.javaClass.simpleName}")
-                false
-            }
-        }
-
-        fun update(customisation: PresenceCustomization, title: String, startedAt: Long) {
-            runCatching {
-                val target = client ?: return
-                val activity = activityClass?.getDeclaredConstructor()?.newInstance() ?: return
-
-                customisation.name.ifBlank { title }.let { name ->
-                    if (name.isNotEmpty()) {
-                        invoke(activity, arrayOf("setName"), arrayOf(name))
-                    }
-                }
-                if (customisation.details.isNotBlank()) {
-                    invoke(activity, arrayOf("setDetails"), arrayOf(customisation.details))
-                }
-                if (customisation.state.isNotBlank()) {
-                    invoke(activity, arrayOf("setState"), arrayOf(customisation.state))
-                }
-                if (customisation.showTimestamps) {
-                    invoke(activity, arrayOf("setStartTimestamp"), arrayOf(startedAt))
-                }
-                if (customisation.largeImage.isNotBlank()) {
-                    invoke(activity, arrayOf("setLargeImage"), arrayOf(customisation.largeImage))
-                }
-                if (customisation.smallImage.isNotBlank()) {
-                    invoke(activity, arrayOf("setSmallImage"), arrayOf(customisation.smallImage))
-                }
-
-                // One-argument form first; the two-argument form needs a callback proxy whose
-                // interface cannot be named without the AAR, so it is left to the SDK's default.
-                val updated = invoke(target, arrayOf("updateRichPresence"), arrayOf(activity))
-                if (updated == null) {
-                    Log.warning("[DiscordPresence] Social SDK updateRichPresence not found")
-                }
-            }.onFailure {
-                Log.error("[DiscordPresence] Social SDK update failed: ${it.javaClass.simpleName}")
-            }
-        }
-
-        fun disconnect() {
-            runCatching { invoke(client, arrayOf("disconnect", "clearRichPresence"), emptyArray()) }
-            client = null
-        }
-
-        private fun invoke(target: Any?, names: Array<String>, args: Array<out Any?>): Any? {
-            if (target == null) {
-                return null
-            }
-            val wanted = names.map { it.lowercase().replace("_", "") }
-            val method = target.javaClass.methods.firstOrNull { candidate ->
-                candidate.parameterCount == args.size &&
-                    wanted.contains(candidate.name.lowercase().replace("_", ""))
-            } ?: return null
-            return method.invoke(target, *args)
-        }
-
-        private companion object {
-            const val CLIENT_CLASS = "discordpp.Client"
-            const val ACTIVITY_CLASS = "discordpp.Activity"
-        }
-    }
-
-    private fun refreshSocialSdkPresence() {
-        val title = desiredTitle ?: return
-        socialSdk.update(customisation, title, startedAt)
-    }
-
     // ---- Gateway ----------------------------------------------------------
 
     // Not 'inner': this object is a singleton, so there is no outer instance to capture. Every
     // state access is qualified back through DiscordPresence instead.
-    private class GatewayListener(private val token: String) : WebSocketListener() {
+    private class GatewayListener(
+        private val token: String
+    ) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             Log.info("[DiscordPresence] gateway connected")
         }
@@ -385,7 +345,10 @@ object DiscordPresence {
                     DiscordPresence.sendIdentify(webSocket, token)
                 }
 
-                OP_HEARTBEAT_ACK -> Unit
+                OP_HEARTBEAT_ACK -> {
+                    // Proof the connection is alive; releases the watchdog in startHeartbeat.
+                    awaitingHeartbeatAck = false
+                }
 
                 OP_DISPATCH -> {
                     if (message.optString("t") == "READY") {
@@ -393,11 +356,10 @@ object DiscordPresence {
                         DiscordPresence.reconnectAttempt = 0
                         DiscordPresence.sendPresenceUpdate(webSocket)
                         DiscordPresence.publish(
-                            if (DiscordPresence.mode == Mode.BOT_TOKEN) {
-                                "Connected as bot (visible only in its own servers)"
-                            } else {
-                                "Connected as your account (self-bot)"
-                            }
+                            DiscordOAuth.account()?.displayName
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { name -> "Connected as $name" }
+                                ?: "Connected as your Discord account"
                         )
                     }
                 }
@@ -417,8 +379,24 @@ object DiscordPresence {
             }
         }
 
+        /**
+         * Nulls [webSocket] out as the live socket and reports whether it was something else —
+         * either a socket replaced by a newer connect, or one already torn down by disconnect.
+         * Reacting to a replaced socket's close would schedule a duplicate reconnect on top of
+         * the live one, so stale callbacks must die here.
+         */
+        fun retireSocket(webSocket: WebSocket): Boolean = synchronized(DiscordPresence.lock) {
+            val stale = DiscordPresence.socket !== webSocket
+            if (!stale) {
+                DiscordPresence.socket = null
+            }
+            stale
+        }
+
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            synchronized(DiscordPresence.lock) { DiscordPresence.socket = null }
+            if (retireSocket(webSocket)) {
+                return
+            }
             DiscordPresence.ready = false
             DiscordPresence.stopHeartbeat()
             if (DiscordPresence.closedByUs || DiscordPresence.desiredTitle == null) {
@@ -429,11 +407,18 @@ object DiscordPresence {
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            synchronized(DiscordPresence.lock) { DiscordPresence.socket = null }
+            if (retireSocket(webSocket)) {
+                return
+            }
             DiscordPresence.ready = false
             DiscordPresence.stopHeartbeat()
             if (DiscordPresence.closedByUs || DiscordPresence.desiredTitle == null) {
                 return
+            }
+            // A 4004 is "authentication failed": a stale OAuth token or a revoked authorisation.
+            // Reconnect will retry a refresh first when one is possible.
+            if (code == 4004) {
+                DiscordPresence.publish("Discord rejected the session; sign in again if this repeats")
             }
             // Re-read settings on the next attempt: the user may have just fixed the token.
             DiscordPresence.scheduleReconnect()
@@ -442,35 +427,76 @@ object DiscordPresence {
 
     private fun sendIdentify(webSocket: WebSocket, token: String) {
         val data = JSONObject()
-            // Bot and account tokens both go in raw here; the "Bot " prefix belongs to the REST
-            // API only.
-            .put("token", token)
-            .put(
-                "properties",
-                JSONObject()
-                    .put("os", "Android")
-                    .put("browser", "suyu")
-                    .put("device", "suyu")
-            )
-            .put("presence", JSONObject().put("status", "online").put("afk", false))
 
-        if (mode == Mode.ACCOUNT_TOKEN) {
-            data.put("capabilities", ACCOUNT_CAPABILITIES)
-            data.put("compress", false)
-        } else {
-            // Intents stay at zero: a bot needs none to set its own presence, and asking for
-            // privileged intents it has not enabled would close the connection.
-            data.put("intents", 0)
-        }
+        // The access token authenticates as "Bearer", not raw: the gateway resolves an OAuth
+        // token through the authorisation it came from (this is what the embedded client does).
+        data.put("token", "Bearer $token")
+        data.put("capabilities", OAUTH_CAPABILITIES)
+        data.put("intents", OAUTH_INTENTS)
+        data.put(
+            "properties",
+            JSONObject()
+                .put("os", "Android")
+                .put("browser", "Discord Embedded")
+                .put("device", "Android")
+                .put("browser_user_agent", "Discord Embedded")
+                .put("browser_version", "1.0")
+                .put("client_version", "1.0")
+        )
 
         webSocket.send(JSONObject().put("op", OP_IDENTIFY).put("d", data).toString())
     }
 
     private fun sendPresenceUpdate(webSocket: WebSocket) {
+        val token = oauthToken ?: return
         val title = desiredTitle ?: return
         val activities = JSONArray()
         if (title.isNotEmpty()) {
-            activities.put(PresenceCustomization.buildActivity(customisation, title, startedAt))
+            val activity = PresenceCustomization.buildActivity(customisation, title, startedAt)
+
+            // The authorisation carries the application context: the activity carries the
+            // app id, the large image falls back to the game's cover art (registered on the
+            // fly if it is a plain URL), and buttons use the canonical label + metadata form.
+            activity.put(
+                "application_id",
+                StringSetting.DISCORD_APPLICATION_ID.getString().trim().ifEmpty {
+                    DEFAULT_APPLICATION_ID
+                }
+            )
+            var large = customisation.largeImage
+            if (large.isBlank()) {
+                // Zero-config art: the game's own icon, extracted from the running file and
+                // uploaded to Imgur once per game (cached). Discord's image proxy refuses many
+                // hosts — tinfoil.media included — so the cover URL is only a fallback. A
+                // missing cover simply means no image, never a failed presence.
+                sessionTitleId?.takeIf { it.length >= 14 }?.let { id ->
+                    large = DiscordImageHost.cachedUrl(id)
+                        ?: DiscordImageHost.uploadGameIcon(id, gameIconBytes())
+                        ?: "https://tinfoil.media/ti/${id.lowercase()}/256/256/"
+                }
+            }
+            val resolved = DiscordAssetRegistrar.resolveImages(token, large, "")
+            val assets = JSONObject()
+            if (resolved.first.isNotEmpty()) {
+                assets.put("large_image", resolved.first.take(256))
+                // Hover text on the cover art is the game title itself.
+                assets.put("large_text", title.take(128))
+            }
+            if (assets.length() > 0) {
+                activity.put("assets", assets)
+                Log.warning("[DiscordPresence] assets sent: large=${resolved.first.take(64)}")
+                // A freshly registered asset key is handed back before Discord's servers have
+                // finished fetching the image itself, so the first presence can render a
+                // placeholder. Re-send once the fetch has had time to land; Discord re-renders
+                // the card on every update. Cached art skips this entirely.
+                if (DiscordAssetRegistrar.consumeFreshRegistration()) {
+                    scheduleAssetRefresh(webSocket)
+                }
+            } else {
+                Log.warning("[DiscordPresence] no assets resolved for '$title' (large was '$large')")
+            }
+
+            activities.put(activity)
         }
 
         val payload = JSONObject().put("op", OP_PRESENCE_UPDATE).put(
@@ -484,8 +510,35 @@ object DiscordPresence {
         webSocket.send(payload.toString())
     }
 
+    /** The running game's icon bytes, extracted on the calling (scheduler) thread; null on any failure. */
+    private fun gameIconBytes(): ByteArray? {
+        val path = sessionGamePath ?: return null
+        return runCatching { GameMetadata.getIcon(path) }
+            .onFailure {
+                Log.warning("[DiscordPresence] icon extraction failed: ${it.javaClass.simpleName}")
+            }
+            .getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    /**
+     * One delayed re-send of the presence, giving Discord's asset fetcher a window to finish
+     * before the card is rendered again. Only fires while the same socket is still live.
+     */    private fun scheduleAssetRefresh(webSocket: WebSocket) {
+        assetRefreshFuture?.cancel(false)
+        assetRefreshFuture = scheduler.schedule({
+            val live = synchronized(lock) {
+                if (ready && socket === webSocket) webSocket else null
+            }
+            if (live != null) {
+                Log.warning("[DiscordPresence] re-sending presence for freshly registered art")
+                sendPresenceUpdate(live)
+            }
+        }, ASSET_REFRESH_DELAY_MS, TimeUnit.MILLISECONDS)
+    }
+
     private fun startHeartbeat(webSocket: WebSocket, intervalMs: Long) {
         stopHeartbeat()
+        awaitingHeartbeatAck = false
         if (intervalMs <= 0L) {
             return
         }
@@ -493,6 +546,17 @@ object DiscordPresence {
         val initialDelay = (intervalMs * Math.random()).toLong()
         heartbeatFuture = scheduler.scheduleAtFixedRate(
             {
+                // The gateway must acknowledge every beat. If the previous one was not
+                // acknowledged, the TCP connection is a zombie — a dead Wi-Fi, a NAT drop — and
+                // no amount of waiting on this socket will revive it. Cancelling it surfaces the
+                // death to the reconnect logic, which is the only path back to healthy.
+                if (awaitingHeartbeatAck) {
+                    Log.warning("[DiscordPresence] heartbeat unacknowledged; forcing reconnect")
+                    awaitingHeartbeatAck = false
+                    runCatching { webSocket.cancel() }
+                    return@scheduleAtFixedRate
+                }
+                awaitingHeartbeatAck = true
                 val beat = JSONObject().put("op", OP_HEARTBEAT)
                     .put("d", sequence ?: JSONObject.NULL)
                 webSocket.send(beat.toString())
@@ -518,7 +582,7 @@ object DiscordPresence {
         // would otherwise spin the socket forever in the background.
         val delaySeconds = 1L shl attempt
         scheduler.schedule(
-            { if (desiredTitle != null) connect(desiredTitle!!) },
+            { connect() },
             delaySeconds,
             TimeUnit.SECONDS
         )

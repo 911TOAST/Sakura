@@ -3,69 +3,65 @@
 
 package org.yuzu.yuzu_emu.activities
 
+import android.content.Intent
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.View
-import android.widget.RadioGroup
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.lifecycle.lifecycleScope
+import coil.load
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
+import com.google.android.material.imageview.ShapeableImageView
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
-import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 import org.yuzu.yuzu_emu.features.settings.model.StringSetting
+import org.yuzu.yuzu_emu.network.DiscordAuthCoordinator
+import org.yuzu.yuzu_emu.network.DiscordImageHost
+import org.yuzu.yuzu_emu.network.DiscordOAuth
 import org.yuzu.yuzu_emu.network.DiscordPresence
-import org.yuzu.yuzu_emu.network.PresenceCustomization
 import org.yuzu.yuzu_emu.utils.NativeConfig
 
 /**
- * Full-page editor for Discord Rich Presence.
+ * Discord Rich Presence, built around "sign in once, never touch it again".
  *
- * The page owns every Discord setting, so the settings list only has to carry one entry that
- * opens it. Fields are read from settings on create and written back on save; nothing is applied
- * live while typing, because half-typed credentials would otherwise reach the gateway on every
- * keystroke.
+ * The whole page is a switch, a sign-in card and a live preview of what the presence says right
+ * now. There is nothing to configure: the presence is always the running game's title and cover
+ * art, published by the signed-in account. The switch saves itself; there is no save button.
  */
 class DiscordPresenceActivity : AppCompatActivity() {
 
     private lateinit var switchEnable: MaterialSwitch
-    private lateinit var groupMode: RadioGroup
-    private lateinit var modeSocial: View
-    private lateinit var modeAccount: View
-    private lateinit var modeBot: View
-    private lateinit var textModeSummary: TextView
-    private lateinit var textSocialSdkMissing: TextView
-    private lateinit var textWarning: TextView
-    private lateinit var layoutApplicationId: TextInputLayout
-    private lateinit var inputApplicationId: TextInputEditText
-    private lateinit var layoutToken: TextInputLayout
-    private lateinit var inputToken: TextInputEditText
-    private lateinit var inputName: TextInputEditText
-    private lateinit var inputDetails: TextInputEditText
-    private lateinit var inputState: TextInputEditText
-    private lateinit var inputLargeImage: TextInputEditText
-    private lateinit var inputSmallImage: TextInputEditText
-    private lateinit var inputButton1Label: TextInputEditText
-    private lateinit var inputButton1Url: TextInputEditText
-    private lateinit var inputButton2Label: TextInputEditText
-    private lateinit var inputButton2Url: TextInputEditText
-    private lateinit var switchTimestamps: MaterialSwitch
+    private lateinit var buttonSignIn: MaterialButton
+    private lateinit var cardSignedIn: MaterialCardView
+    private lateinit var buttonSignOut: MaterialButton
+    private lateinit var textSignedIn: TextView
+    private lateinit var imagePreviewLarge: ShapeableImageView
     private lateinit var textPreviewHeadline: TextView
-    private lateinit var textPreviewDetails: TextView
     private lateinit var textPreviewState: TextView
     private lateinit var textStatus: TextView
+    private lateinit var inputImgurClientId: TextInputEditText
 
     private val statusListener: (String) -> Unit = { message ->
         runOnUiThread { textStatus.text = message }
     }
+
+    /** The authorisation currently in flight in the browser, or null between attempts. */
+    private var authorizationSession: DiscordOAuth.Session? = null
+
+    /** True while the switch is being set from settings, so loading does not auto-save. */
+    private var restoringViews = true
+
+    private var saveJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,21 +75,41 @@ class DiscordPresenceActivity : AppCompatActivity() {
         ViewCompat.requestApplyInsets(root)
 
         bindViews()
-        (findViewById<MaterialToolbar>(R.id.toolbar)).setNavigationOnClickListener { finish() }
+        findViewById<MaterialToolbar>(R.id.toolbar).setNavigationOnClickListener { finish() }
 
         loadFromSettings()
-        wireModeSelection()
-        wirePreview()
+        refreshSignInCard()
+        refreshPreview()
 
-        findViewById<MaterialButton>(R.id.button_save).setOnClickListener { save() }
-        findViewById<MaterialButton>(R.id.button_apply).setOnClickListener {
-            save()
-            // Reconnecting reads the settings back, so the transport change takes effect now
-            // instead of at the next game launch.
-            DiscordPresence.reconnectWithCurrentSettings()
+        buttonSignIn.setOnClickListener { launchSignIn() }
+        buttonSignOut.setOnClickListener {
+            DiscordPresence.onSignedOut()
+            NativeConfig.saveGlobalConfig()
+            refreshSignInCard()
+            refreshPreview()
         }
-        findViewById<MaterialButton>(R.id.button_disconnect).setOnClickListener {
-            DiscordPresence.disconnect()
+
+        // The switch saves itself the same way: a short debounce, then the change applies and
+        // the presence follows. The job dies with the lifecycle, so no save outlives the page.
+        switchEnable.setOnCheckedChangeListener { _, _ -> scheduleSave() }
+        inputImgurClientId.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun afterTextChanged(s: android.text.Editable?) = scheduleSave()
+        })
+    }
+
+    private fun scheduleSave() {
+        if (restoringViews) {
+            return
+        }
+        saveJob?.cancel()
+        saveJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(300)
+            save()
+            // Reconnecting reads the settings back, so the switch takes effect now instead of at
+            // the next game launch; with no game running it is a no-op that just reports state.
+            DiscordPresence.reconnectWithCurrentSettings()
         }
     }
 
@@ -102,6 +118,94 @@ class DiscordPresenceActivity : AppCompatActivity() {
         DiscordPresence.statusListener = statusListener
         textStatus.text = DiscordPresence.status().ifBlank {
             getString(R.string.discord_status_idle)
+        }
+        refreshSignInCard()
+        refreshPreview()
+
+        // The browser comes back through DiscordOAuthCallbackActivity, which emits its redirect
+        // here; completing it does a network call, so that part leaves the main thread.
+        lifecycleScope.launch {
+            DiscordAuthCoordinator.redirects.collect { redirect ->
+                val session = authorizationSession ?: return@collect
+                if (redirect.getQueryParameter("state") != session.state) {
+                    return@collect
+                }
+                val result = withContext(Dispatchers.IO) {
+                    DiscordOAuth.completeAuthorization(session, redirect)
+                }
+                result.onSuccess { authSession ->
+                    authorizationSession = null
+                    DiscordOAuth.saveSession(authSession)
+                    // Signing in IS enabling presence: no second switch to find. onSignedIn
+                    // saves the config and connects.
+                    switchEnable.isChecked = true
+                    DiscordPresence.onSignedIn()
+                    NativeConfig.saveGlobalConfig()
+                    refreshSignInCard()
+                    refreshPreview()
+                    textStatus.text = authSession.account?.displayName?.takeIf { it.isNotBlank() }
+                        ?.let { getString(R.string.discord_signed_in_as, it) }
+                        ?: getString(R.string.discord_authorization_success)
+                }.onFailure { error ->
+                    authorizationSession = null
+                    textStatus.text = error.message
+                        ?: getString(R.string.discord_authorization_failed)
+                }
+            }
+        }
+    }
+
+    private fun launchSignIn() {
+        val session = DiscordOAuth.createAuthorizationSession()
+        authorizationSession = session
+        runCatching {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, session.authorizationUri).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+            )
+        }.onFailure {
+            authorizationSession = null
+            textStatus.text = it.message ?: getString(R.string.discord_authorization_failed)
+        }
+    }
+
+    /** Shows exactly one of: the sign-in button, or who is signed in with a way out. */
+    private fun refreshSignInCard() {
+        val account = DiscordOAuth.account()
+        val signedIn = DiscordOAuth.isSignedIn()
+        buttonSignIn.visibility = if (signedIn) View.GONE else View.VISIBLE
+        cardSignedIn.visibility = if (signedIn) View.VISIBLE else View.GONE
+        if (signedIn) {
+            textSignedIn.text = account?.displayName?.takeIf { it.isNotBlank() }
+                ?.let { getString(R.string.discord_signed_in_as, it) }
+                ?: getString(R.string.discord_signed_in)
+        }
+    }
+
+    /**
+     * Mirrors what Discord is showing, or would show: running game's title and cover art beside
+     * the signed-in account's name. Missing pieces degrade to placeholders rather than hiding —
+     * a blank card reads as breakage, a placeholder reads as "waiting for a game".
+     */
+    private fun refreshPreview() {
+        val preview = DiscordPresence.livePreview()
+        textPreviewHeadline.text = preview.title
+            ?: getString(R.string.discord_preview_no_game)
+        textPreviewState.text = preview.accountName?.takeIf { it.isNotBlank() }
+            ?.let { getString(R.string.discord_preview_state) }
+            ?: getString(R.string.discord_preview_signed_out)
+
+        // The presence prefers the uploaded game icon; the sized tinfoil form is the fallback
+        // (the bare /ti/<id>/ URL returns HTTP 503).
+        val artwork = preview.titleId?.takeIf { it.length >= 14 }?.let { id ->
+            DiscordImageHost.cachedUrl(id)
+                ?: "https://tinfoil.media/ti/${id.lowercase()}/256/256/"
+        }
+        if (artwork != null) {
+            imagePreviewLarge.load(artwork) { crossfade(true) }
+        } else {
+            imagePreviewLarge.setImageDrawable(null)
         }
     }
 
@@ -116,147 +220,28 @@ class DiscordPresenceActivity : AppCompatActivity() {
 
     private fun bindViews() {
         switchEnable = findViewById(R.id.switch_enable)
-        groupMode = findViewById(R.id.group_mode)
-        modeSocial = findViewById(R.id.mode_social)
-        modeAccount = findViewById(R.id.mode_account)
-        modeBot = findViewById(R.id.mode_bot)
-        textModeSummary = findViewById(R.id.text_mode_summary)
-        textSocialSdkMissing = findViewById(R.id.text_social_sdk_missing)
-        textWarning = findViewById(R.id.text_warning)
-        layoutApplicationId = findViewById(R.id.layout_application_id)
-        inputApplicationId = findViewById(R.id.input_application_id)
-        layoutToken = findViewById(R.id.layout_token)
-        inputToken = findViewById(R.id.input_token)
-        inputName = findViewById(R.id.input_name)
-        inputDetails = findViewById(R.id.input_details)
-        inputState = findViewById(R.id.input_state)
-        inputLargeImage = findViewById(R.id.input_large_image)
-        inputSmallImage = findViewById(R.id.input_small_image)
-        inputButton1Label = findViewById(R.id.input_button1_label)
-        inputButton1Url = findViewById(R.id.input_button1_url)
-        inputButton2Label = findViewById(R.id.input_button2_label)
-        inputButton2Url = findViewById(R.id.input_button2_url)
-        switchTimestamps = findViewById(R.id.switch_timestamps)
+        buttonSignIn = findViewById(R.id.button_sign_in)
+        cardSignedIn = findViewById(R.id.card_signed_in)
+        buttonSignOut = findViewById(R.id.button_sign_out)
+        textSignedIn = findViewById(R.id.text_signed_in)
+        imagePreviewLarge = findViewById(R.id.image_preview_large)
         textPreviewHeadline = findViewById(R.id.text_preview_headline)
-        textPreviewDetails = findViewById(R.id.text_preview_details)
         textPreviewState = findViewById(R.id.text_preview_state)
         textStatus = findViewById(R.id.text_status)
+        inputImgurClientId = findViewById(R.id.input_imgur_client_id)
     }
 
     private fun loadFromSettings() {
+        restoringViews = true
         switchEnable.isChecked = BooleanSetting.DISCORD_RICH_PRESENCE.getBoolean()
-
-        when (DiscordPresence.Mode.fromStored(IntSetting.DISCORD_PRESENCE_MODE.getInt())) {
-            DiscordPresence.Mode.SOCIAL_SDK -> modeSocial.id
-            DiscordPresence.Mode.ACCOUNT_TOKEN -> modeAccount.id
-            DiscordPresence.Mode.BOT_TOKEN -> modeBot.id
-        }.let { groupMode.check(it) }
-
-        inputApplicationId.setText(StringSetting.DISCORD_APPLICATION_ID.getString())
-        inputToken.setText(StringSetting.DISCORD_TOKEN.getString())
-
-        val customisation = PresenceCustomization.load()
-        inputName.setText(customisation.name)
-        inputDetails.setText(customisation.details)
-        inputState.setText(customisation.state)
-        inputLargeImage.setText(customisation.largeImage)
-        inputSmallImage.setText(customisation.smallImage)
-        inputButton1Label.setText(customisation.button1Label)
-        inputButton1Url.setText(customisation.button1Url)
-        inputButton2Label.setText(customisation.button2Label)
-        inputButton2Url.setText(customisation.button2Url)
-        switchTimestamps.isChecked = customisation.showTimestamps
-
-        applyModeVisibility(selectedMode())
-    }
-
-    private fun selectedMode(): DiscordPresence.Mode = when (groupMode.checkedRadioButtonId) {
-        R.id.mode_account -> DiscordPresence.Mode.ACCOUNT_TOKEN
-        R.id.mode_bot -> DiscordPresence.Mode.BOT_TOKEN
-        else -> DiscordPresence.Mode.SOCIAL_SDK
-    }
-
-    private fun wireModeSelection() {
-        groupMode.setOnCheckedChangeListener { _, _ -> applyModeVisibility(selectedMode()) }
-    }
-
-    /**
-     * Shows only the fields the selected transport actually uses.
-     *
-     * Leaving the Application ID visible in token mode invited the paste that then did nothing,
-     * which is exactly the confusion this page exists to remove.
-     */
-    private fun applyModeVisibility(mode: DiscordPresence.Mode) {
-        val isSocial = mode == DiscordPresence.Mode.SOCIAL_SDK
-        val isAccount = mode == DiscordPresence.Mode.ACCOUNT_TOKEN
-
-        layoutApplicationId.visibility = if (isSocial) View.VISIBLE else View.GONE
-        layoutToken.visibility = if (isSocial) View.GONE else View.VISIBLE
-
-        textModeSummary.setText(
-            when (mode) {
-                DiscordPresence.Mode.SOCIAL_SDK -> R.string.discord_mode_social_sdk_summary
-                DiscordPresence.Mode.ACCOUNT_TOKEN -> R.string.discord_mode_account_summary
-                DiscordPresence.Mode.BOT_TOKEN -> R.string.discord_mode_bot_summary
-            }
-        )
-
-        // The warning belongs to account-token mode only: bot mode is lawful and Social SDK mode
-        // involves no credential at all.
-        textWarning.visibility = if (isAccount) View.VISIBLE else View.GONE
-        textSocialSdkMissing.visibility =
-            if (isSocial && !DiscordPresence.isSocialSdkAvailable()) View.VISIBLE else View.GONE
-    }
-
-    private fun wirePreview() {
-        val watcher = object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
-            override fun afterTextChanged(s: Editable?) = updatePreview()
-        }
-        listOf(inputName, inputDetails, inputState).forEach { it.addTextChangedListener(watcher) }
-        updatePreview()
-    }
-
-    private fun updatePreview() {
-        val headline = inputName.text?.toString().orEmpty()
-            .ifBlank { getString(R.string.discord_preview_playing) }
-        val details = inputDetails.text?.toString().orEmpty()
-        val state = inputState.text?.toString().orEmpty()
-
-        textPreviewHeadline.text = headline.take(128)
-        textPreviewDetails.text = details.take(128)
-        textPreviewDetails.visibility = if (details.isBlank()) View.GONE else View.VISIBLE
-        textPreviewState.text = state.take(128)
-        textPreviewState.visibility = if (state.isBlank()) View.GONE else View.VISIBLE
+        inputImgurClientId.setText(StringSetting.DISCORD_IMGUR_CLIENT_ID.getString())
+        restoringViews = false
     }
 
     private fun save() {
         BooleanSetting.DISCORD_RICH_PRESENCE.setBoolean(switchEnable.isChecked)
-        IntSetting.DISCORD_PRESENCE_MODE.setInt(selectedMode().stored)
-        StringSetting.DISCORD_APPLICATION_ID.setString(
-            inputApplicationId.text?.toString().orEmpty().trim()
-        )
-        // Stored trimmed so a trailing newline from a paste cannot fail the shape check.
-        StringSetting.DISCORD_TOKEN.setString(inputToken.text?.toString().orEmpty().trim())
-
-        PresenceCustomization.save(
-            PresenceCustomization(
-                name = inputName.text?.toString().orEmpty(),
-                details = inputDetails.text?.toString().orEmpty(),
-                state = inputState.text?.toString().orEmpty(),
-                largeImage = inputLargeImage.text?.toString().orEmpty().trim(),
-                smallImage = inputSmallImage.text?.toString().orEmpty().trim(),
-                button1Label = inputButton1Label.text?.toString().orEmpty(),
-                button1Url = inputButton1Url.text?.toString().orEmpty().trim(),
-                button2Label = inputButton2Label.text?.toString().orEmpty(),
-                button2Url = inputButton2Url.text?.toString().orEmpty().trim(),
-                showTimestamps = switchTimestamps.isChecked
-            )
-        )
-
+        StringSetting.DISCORD_IMGUR_CLIENT_ID.setString(inputImgurClientId.text?.toString()?.trim().orEmpty())
         // Nothing survives a restart without this; the settings registry only owns the values.
         NativeConfig.saveGlobalConfig()
-        textStatus.text = getString(R.string.discord_saved)
     }
 }
