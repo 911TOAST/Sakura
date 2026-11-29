@@ -782,7 +782,10 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
             override fun onDrawerOpened(drawerView: View) {
                 binding.drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED)
-                binding.inGameMenu.requestFocus()
+                // Focus the drawer that actually opened; focusing inGameMenu while the
+                // quick settings sheet is open traps controller/D-pad focus inside the
+                // drawer we are about to close.
+                drawerView.requestFocus()
                 emulationViewModel.setDrawerOpen(true)
                 updateQuickOverlayMenuEntry(BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean())
                 if (drawerView == binding.inGameMenu) {
@@ -1755,10 +1758,13 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             val FRAMETIME = 2
             //val SPEED = 3
             val sb = StringBuilder()
-            perfStatsUpdater = {
+            perfStatsUpdater = lambda@{
                 if (emulationViewModel.emulationStarted.value &&
                     !emulationViewModel.isEmulationStopping.value
                 ) {
+                    // The runnable can fire while the fragment is detached; every
+                    // context access below must go through this captured value.
+                    val ctx = context ?: return@lambda
                     val needsGlobal = NativeConfig.isPerGameConfigLoaded()
                     sb.setLength(0)
 
@@ -1801,7 +1807,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         if (sb.isNotEmpty()) sb.append(" | ")
                         val appRamUsage =
                             File("/proc/self/statm").readLines()[0].split(' ')[1].toLong() * 4096 / 1000000
-                        sb.append(getString(R.string.process_ram, appRamUsage))
+                        sb.append(ctx.getString(R.string.process_ram, appRamUsage))
                     }
 
                     if (BooleanSetting.SHOW_SYSTEM_RAM_USAGE.getBoolean(needsGlobal)) {
@@ -1835,8 +1841,8 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         if (sb.isNotEmpty()) sb.append(" | ")
 
                         val battery: BatteryManager =
-                            requireContext().getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-                        val batteryIntent = requireContext().registerReceiver(
+                            ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                        val batteryIntent = ctx.registerReceiver(
                             null,
                             IntentFilter(Intent.ACTION_BATTERY_CHANGED)
                         )
@@ -1851,7 +1857,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                                 status == BatteryManager.BATTERY_STATUS_FULL
 
                         if (isCharging) {
-                            sb.append(" ${getString(R.string.charging)}")
+                            sb.append(" ${ctx.getString(R.string.charging)}")
                         }
                     }
 
@@ -1860,8 +1866,8 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     if (BooleanSetting.SHOW_SHADERS_BUILDING.getBoolean(needsGlobal) && shadersBuilding != 0) {
                         if (sb.isNotEmpty()) sb.append(" | ")
 
-                        val prefix = getString(R.string.shaders_prefix)
-                        val suffix = getString(R.string.shaders_suffix)
+                        val prefix = ctx.getString(R.string.shaders_prefix)
+                        val suffix = ctx.getString(R.string.shaders_suffix)
                         sb.append(String.format("$prefix %d $suffix", shadersBuilding))
                     }
 

@@ -1289,14 +1289,15 @@ void TextureCacheRuntime::BlitImage(Framebuffer* dst_framebuffer, ImageView& dst
         return;
     }
     if (aspect_mask == VK_IMAGE_ASPECT_COLOR_BIT && !is_src_msaa && !is_dst_msaa) {
-        // A same-format, unscaled, SrcCopy/nearest blit is a pure copy: no format conversion, no
-        // rescale and no filtering. Send it through the transfer path below instead of the
-        // shader helper — on a tiler the shader variant costs a render pass (tile store + load
-        // of the destination), a descriptor commit and a pipeline bind, while the transfer
-        // variant is one blit-engine command and keeps the copy AFBC-compressible.
+        // A same-format, unscaled, SrcCopy blit is a pure copy: no format conversion, no rescale
+        // and no filtering. Bilinear joins Point here: at exactly 1:1 scale (any integer
+        // translation or flip) the bilinear taps land on texel centres and interpolate an
+        // identity, so the shader helper adds nothing. Send it through the transfer path below
+        // instead of the shader helper — on a tiler the shader variant costs a render pass (tile
+        // store + load of the destination), a descriptor commit and a pipeline bind, while the
+        // transfer variant is one blit-engine command and keeps the copy AFBC-compressible.
         const bool is_plain_copy = src.format == dst.format &&
                                    operation == Fermi2D::Operation::SrcCopy &&
-                                   filter == Fermi2D::Filter::Point &&
                                    dst_region.end.x - dst_region.start.x ==
                                        src_region.end.x - src_region.start.x &&
                                    dst_region.end.y - dst_region.start.y ==
@@ -2375,6 +2376,7 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
     const bool native_astc_view =
         (Settings::values.native_gpu_mode.GetValue() || device->IsMalikanMode()) &&
         device->IsAstcDecodeModeSupported() &&
+        !Settings::values.renderer_no_astc_decode_mode.GetValue() &&
         format_info.format >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK &&
         format_info.format <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
     if (native_astc_view) {

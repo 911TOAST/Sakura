@@ -758,6 +758,55 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
+                    BooleanSetting.FORCE_IMPLICIT_LOD_EXPLICIT,
+                    titleId = R.string.force_implicit_lod_explicit,
+                    descriptionId = R.string.force_implicit_lod_explicit_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_NO_GEOMETRY_STREAMS,
+                    titleId = R.string.renderer_no_geometry_streams,
+                    descriptionId = R.string.renderer_no_geometry_streams_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_NO_ASTC_DECODE_MODE,
+                    titleId = R.string.renderer_no_astc_decode_mode,
+                    descriptionId = R.string.renderer_no_astc_decode_mode_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_NO_TEXTURE_RESCALE,
+                    titleId = R.string.renderer_no_texture_rescale,
+                    descriptionId = R.string.renderer_no_texture_rescale_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_NO_VERTEX_COMPACTION,
+                    titleId = R.string.renderer_no_vertex_compaction,
+                    descriptionId = R.string.renderer_no_vertex_compaction_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_NO_GPU_ROBUST_ACCESS,
+                    titleId = R.string.renderer_no_gpu_robust_access,
+                    descriptionId = R.string.renderer_no_gpu_robust_access_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_UINT_TEXEL_BUFFERS,
+                    titleId = R.string.renderer_uint_texel_buffers,
+                    descriptionId = R.string.renderer_uint_texel_buffers_description
+                )
+            )
+            put(
+                SwitchSetting(
                     BooleanSetting.RENDERER_BCN_TO_ASTC,
                     titleId = R.string.renderer_bcn_to_astc,
                     descriptionId = R.string.renderer_bcn_to_astc_description

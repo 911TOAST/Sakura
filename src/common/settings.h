@@ -437,6 +437,49 @@ struct Values {
     // shadow_compare_bypass (false: depth <= ref is "lit", true: depth >= ref is "lit").
     SwitchableSetting<bool> shadow_compare_manual_flip{linkage, false, "shadow_compare_manual_flip",
                                                        Category::RendererDebug};
+    // Experimental: force every implicit-LOD fragment sample down to explicit LOD 0. Turn this on
+    // only if a game shows black sampling on a driver that mis-evaluates derivatives in divergent
+    // control flow (MediaTek-bundled ARM Mali r44); it disables derivative-based mip selection, so
+    // expect softer or aliased textures while it is on.
+    SwitchableSetting<bool> force_implicit_lod_explicit{linkage, false,
+                                                        "force_implicit_lod_explicit",
+                                                        Category::RendererDebug};
+    // Diagnostic: compile geometry shaders without transform-feedback streams (the passthrough
+    // path). NieR emits a geometry shader that writes ViewportMask; drivers reporting
+    // maxViewports == 1 are the suspect for its glitches, and this isolates the geometry path.
+    SwitchableSetting<bool> renderer_no_geometry_streams{linkage, false,
+                                                         "renderer_no_geometry_streams",
+                                                         Category::RendererDebug};
+    // Diagnostic: never apply VK_EXT_astc_decode_mode to image views. The fixed-point decode
+    // mode is a known wash-out suspect: a wrong decode format makes ASTC content render pale.
+    SwitchableSetting<bool> renderer_no_astc_decode_mode{linkage, false,
+                                                         "renderer_no_astc_decode_mode",
+                                                         Category::RendererDebug};
+    // Diagnostic: never rescale render targets or textures; everything stays at guest size.
+    // Isolates rescale-related black or misaligned geometry.
+    SwitchableSetting<bool> renderer_no_texture_rescale{linkage, false,
+                                                        "renderer_no_texture_rescale",
+                                                        Category::RendererDebug};
+    // Diagnostic: never compact vertex input locations, even on low-limit drivers. Inverse of
+    // the NieR black-models fix; shaders above the host limit then fail to build, so use only
+    // to check whether the compaction itself misbinds attributes on a driver.
+    SwitchableSetting<bool> renderer_no_vertex_compaction{linkage, false,
+                                                          "renderer_no_vertex_compaction",
+                                                          Category::RendererDebug};
+    // Opt-in performance toggle: disable Vulkan robustBufferAccess / robustImageAccess so Mali
+    // skips per-access bounds checks in shaders. Lower ALU use and register pressure, but OOB
+    // buffer/image reads may fault or corrupt instead of returning zero — per-game only.
+    SwitchableSetting<bool> renderer_no_gpu_robust_access{linkage, false,
+                                                          "renderer_no_gpu_robust_access",
+                                                          Category::RendererDebug};
+    // Workaround for drivers (ARM Mali r44) that fail texel-buffer type punning — the one
+    // FauxVkTest check they fail. Texture buffers are then declared R32ui in SPIR-V, fetched as
+    // integers and bitcast to float in-shader, and every bound view is forced to R32_UINT, so no
+    // format reinterpretation crosses the descriptor. Reads of 16-bit or multi-word guest texel
+    // formats assume 32-bit words while this is on.
+    SwitchableSetting<bool> renderer_uint_texel_buffers{linkage, false,
+                                                        "renderer_uint_texel_buffers",
+                                                        Category::RendererDebug};
     // Experimental: never use VK_EXT_vertex_input_dynamic_state, even in Malikan mode. Diagnostic
     // for suspected ARM r4x driver bugs where dynamic vertex input strides/bindings misbehave
     // (ANGLE blacklists the feature on ARM < r48).
@@ -705,16 +748,11 @@ struct Values {
 
     // Requests AFBC/AFRC on safe colour render targets via VK_EXT_image_compression_control.
     // Experimental: an image that opts in gets an opaque layout, so it may never be copied or
-    // reinterpreted; the gate in the texture cache enforces that. The optimized Android build
-    // enables this by default, while device capability checks keep unsupported drivers on the
-    // normal image path.
-    SwitchableSetting<bool> mali_afrc{linkage,
-#if defined(__ANDROID__)
-                                      true,
-#else
-                                      false,
-#endif
-                                      "mali_afrc", Category::RendererAdvanced};
+    // reinterpreted; the gate in the texture cache enforces that. Lossy 4bpc (2:1) quantization
+    // across multi-pass colour/G-buffer/HDR targets visibly reads as grain and banding, so this
+    // stays opt-in: the profile still applies the lighter 6bpc (4:3) rate on its own, and device
+    // capability checks keep unsupported drivers on the normal image path.
+    SwitchableSetting<bool> mali_afrc{linkage, false, "mali_afrc", Category::RendererAdvanced};
 
     // Lemon FG (ported from Lemon-Project): insert generated frames between real ones.
     SwitchableSetting<bool> frame_gen{linkage, false, "frame_gen", Category::RendererAdvanced};

@@ -299,6 +299,9 @@ void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
 }
 
 void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
+    if (regs.reg_array[method] == argument) {
+        return;
+    }
     regs.reg_array[method] = argument;
     for (auto const& table : dirty.tables) {
         const u8 flag = table[method];
@@ -405,14 +408,25 @@ void Maxwell3D::CallMethod(Core::System& system, u32 method, u32 method_argument
     }
 
     ASSERT(method < Regs::NUM_REGS && "Invalid Maxwell3D register, increase the size of the Regs structure");
+    const u32 argument = ProcessShadowRam(method, method_argument);
     // Keep the binding epoch honest for renderers that reuse the descriptors of the previous draw.
-    // Constant-buffer data is streamed through the same method space but only rewrites the contents
-    // of an already-bound buffer, so it is deliberately not an epoch bump.
+    // Constant-buffer data streaming, draw triggers, and vertex-buffer start/count do not change
+    // bound descriptors, pipeline state, or dynamic state (topology changes on draw.begin are
+    // checked directly by the draw-state cache). Redundant writes that leave the register value
+    // unchanged are also skipped unless the write is a CB bind trigger.
     constexpr u32 cb_data_first = MAXWELL3D_REG_INDEX(const_buffer.buffer);
-    if (method < cb_data_first || method > cb_data_first + 15) {
+    constexpr u32 cb_bind_first = MAXWELL3D_REG_INDEX(bind_groups[0].raw_config);
+    constexpr u32 cb_bind_last = MAXWELL3D_REG_INDEX(bind_groups[4].raw_config);
+    const bool is_cb_data = method >= cb_data_first && method <= cb_data_first + 15;
+    const bool is_cb_bind = method >= cb_bind_first && method <= cb_bind_last;
+    const bool is_draw_only =
+        method == MAXWELL3D_REG_INDEX(draw.begin) || method == MAXWELL3D_REG_INDEX(draw.end) ||
+        method == MAXWELL3D_REG_INDEX(vertex_buffer.first) ||
+        method == MAXWELL3D_REG_INDEX(vertex_buffer.count) ||
+        method == MAXWELL3D_REG_INDEX(const_buffer.offset);
+    if (!is_cb_data && !is_draw_only && (is_cb_bind || regs.reg_array[method] != argument)) {
         ++register_epoch;
     }
-    const u32 argument = ProcessShadowRam(method, method_argument);
     ProcessDirtyRegisters(method, argument);
     ProcessMethodCall(method, argument, method_argument, is_last_call);
 }

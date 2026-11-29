@@ -645,18 +645,43 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         .support_native_ndc = device.IsExtDepthClipControlSupported(),
         .support_scaled_attributes = !device.MustEmulateScaledFormats(),
         .support_multi_viewport = device.SupportsMultiViewport(),
-        .support_geometry_streams = device.AreTransformFeedbackGeometryStreamsSupported(),
+        .support_geometry_streams = device.AreTransformFeedbackGeometryStreamsSupported() &&
+                                    !Settings::values.renderer_no_geometry_streams.GetValue(),
         .support_sampled_image_array_nonuniform_indexing =
             device.IsSampledImageArrayNonUniformIndexingSupported(),
 
-        .shadow_compare_bypass = Settings::values.shadow_compare_bypass.GetValue(),
-        .shadow_compare_manual_flip = Settings::values.shadow_compare_manual_flip.GetValue(),
+        // Shadow compare on ARM Mali r44 is broken twice over (documented: MaliBridge issue #72,
+        // driver v1.r44p1-01eac0): hardware depth-compare sampling misbehaves, and raw reads of a
+        // compare-op sampler (undefined behaviour in Vulkan) return 0.0 - fully shadowed - so lit
+        // surfaces render black while emissive content still glows (NieR's black machines).
+        // On known-bad Mali drivers force the in-shader manual compare (bypass + flip) by default;
+        // the settings below remain the override for healthy drivers. The pair is also what makes
+        // pipeline_helper.h bind the compare-disable sampler for raw depth reads.
+        .shadow_compare_bypass = [&] {
+            if (device.NeedsManualShadowCompare()) {
+                return true;
+            }
+            return Settings::values.shadow_compare_bypass.GetValue();
+        }(),
+        .shadow_compare_manual_flip = [&] {
+            if (device.NeedsManualShadowCompare()) {
+                return true;
+            }
+            return Settings::values.shadow_compare_manual_flip.GetValue();
+        }(),
 
         // TEMPORARY Mali driver workaround (black models): MTK's ARM Mali r44 evaluates
         // derivatives incorrectly for implicit-LOD samples inside divergent fragment branches,
         // so those samples return black. Force explicit LOD 0 on every Mali driver while this
         // is being verified (see docs/DriverBugs.md when the workaround lands for real).
-        .force_implicit_lod_explicit = device.IsMali(),
+        // Opt-in (force_implicit_lod_explicit): forcing LOD 0 on every Mali driver killed
+        // derivative-based mip selection game-wide and made textures look blurry. Only enable it
+        // for a driver that actually returns black on implicit-LOD samples in divergent flow.
+        .force_implicit_lod_explicit =
+            Settings::values.force_implicit_lod_explicit.GetValue(),
+        // Opt-in: ARM Mali r44 fails texel-buffer type punning (see profile.h); R32ui texel
+        // buffers sidestep it entirely.
+        .force_uint_texel_buffers = Settings::values.renderer_uint_texel_buffers.GetValue(),
 
         .warp_size_potentially_larger_than_guest = device.IsWarpSizePotentiallyBiggerThanGuest(),
 
@@ -702,6 +727,8 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     // Compaction gating changed (now off on the dynamic vertex input path): bump so devices with
     // VK_EXT_vertex_input_dynamic_state do not reuse SPIR-V cached by builds that compacted there.
     constexpr u64 vertex_compaction_revision = 2;
+    // Bump whenever the implicit-LOD workaround rules change (see force_implicit_lod_explicit).
+    constexpr u64 implicit_lod_revision = 1;
     shader_cache_salt = Common::CityHash64(model_name.data(), model_name.size()) ^
                         (static_cast<u64>(device.GetDriverVersion()) << 32) ^
                         static_cast<u64>(device.ApiVersion()) ^
@@ -710,6 +737,27 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                           relaxed_precision_revision)
                          << 56) ^
                         (vertex_compaction_revision << 48) ^
+                        // force_implicit_lod_explicit changes the emitted SPIR-V (implicit-LOD
+                        // samples become explicit LOD 0); keep cached shaders from other builds
+                        // or with the switch flipped from being reused.
+                        ((static_cast<u64>(profile.force_implicit_lod_explicit) *
+                          implicit_lod_revision)
+                         << 40) ^
+                        // RendererDebug toggles that change the emitted SPIR-V: geometry-stream
+                        // passthrough and vertex-compaction on/off. Folded into one term so each
+                        // new debug toggle only needs a bit position here.
+                        ((static_cast<u64>(profile.support_geometry_streams ? 0U : 1U) << 0) ^
+                         (static_cast<u64>(Settings::values.renderer_no_vertex_compaction.GetValue())
+                          << 1) ^
+                         (static_cast<u64>(profile.force_uint_texel_buffers) << 2) ^
+                         // Shadow-compare handling changes the emitted SPIR-V (manual dref
+                         // compare vs hardware compare-op samplers); keep stale cached shaders
+                         // from being paired with compare-disabled sampler bindings.
+                         (static_cast<u64>(Settings::values.shadow_compare_bypass.GetValue())
+                          << 3) ^
+                         (static_cast<u64>(Settings::values.shadow_compare_manual_flip.GetValue())
+                          << 4))
+                            << 32 ^
                         static_cast<u64>(Shader::Serialize::InfoSerializationVersion);
 
     host_info = Shader::HostTranslateInfo{
@@ -796,9 +844,12 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     // (vkCmdSetVertexInput, vk_graphics_pipeline.cpp) always records guest locations, so
     // compacting there would make shaders read the wrong attributes (black geometry on drivers
     // that both expose the extension and report maxVertexInputAttributes < 32).
-    profile.max_vertex_input_attributes = dynamic_features.has_dynamic_vertex_input
-                                              ? 0u
-                                              : device.GetMaxVertexInputAttributes();
+    profile.max_vertex_input_attributes =
+        dynamic_features.has_dynamic_vertex_input
+            ? 0u
+            : (Settings::values.renderer_no_vertex_compaction.GetValue()
+                   ? 0u
+                   : device.GetMaxVertexInputAttributes());
 
     dynamic_features.has_provoking_vertex = device.IsExtProvokingVertexSupported();
     dynamic_features.has_provoking_vertex_first_mode =

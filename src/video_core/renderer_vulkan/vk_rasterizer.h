@@ -263,6 +263,7 @@ private:
         const GraphicsPipeline* cached_pipeline{};
         const Tegra::Engines::Maxwell3D* cached_engine{};
         bool cached_is_indexed{};
+        Tegra::Engines::Maxwell3D::Regs::PrimitiveTopology cached_topology{};
         u64 cached_register_epoch{};
         u64 cached_invalidation_epoch{};
         u64 cached_renderpass_serial{};

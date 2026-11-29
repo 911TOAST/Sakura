@@ -223,9 +223,11 @@ namespace Vulkan {
 
         // Mali's proprietary driver performs cache maintenance around host-cached readbacks,
         // which shows up as high CPU time in __pi___inval_cache_range (docs/DriverBugs.md).
-        // Keep download/staging buffers on coherent memory types, and prefer the uncached
-        // coherent types when the device exposes them: coherent mappings never need
-        // vmaInvalidateAllocation, so the kernel-side cache flush/invalidate disappears.
+        // With range-scoped Flush()/Invalidate() (aligned to nonCoherentAtomSize) we now prefer
+        // HOST_CACHED coherent types for readbacks: cached mappings make CPU-side reads of
+        // screenshots/captures much faster, and the range-scoped maintenance keeps the kernel
+        // cache work proportional to the dirty range. Fall back to uncached coherent types when
+        // no cached coherent type exists, so vmaInvalidateAllocation stays unnecessary.
         if (device.IsMali()) {
             constexpr VkMemoryPropertyFlags required_flags =
                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -247,11 +249,13 @@ namespace Vulkan {
 
             if (coherent_types != 0) {
                 prefer_coherent_readbacks = true;
+                // Cached coherent types first; uncached coherent as fallback.
+                const u32 cached_coherent_types = coherent_types & ~uncached_coherent_types;
                 download_memory_types =
-                    uncached_coherent_types != 0 ? uncached_coherent_types : coherent_types;
+                    cached_coherent_types != 0 ? cached_coherent_types : coherent_types;
                 LOG_INFO(Render_Vulkan,
                          "[Mali] Readback buffers restricted to {} memory ({} type(s) available).",
-                         uncached_coherent_types != 0 ? "coherent uncached" : "coherent cached",
+                         cached_coherent_types != 0 ? "coherent cached" : "coherent uncached",
                          std::popcount(download_memory_types));
             } else {
                 LOG_WARNING(Render_Vulkan,
@@ -300,11 +304,18 @@ namespace Vulkan {
         auto const anv_flags = (usage == MemoryUsage::Stream
             && device.GetDriverID() == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA)
             ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0;
+        // On Mali/ARM64, prefer HOST_CACHED for CPU-write (Upload) and mixed (Stream) memory:
+        // cached coherent mappings make the CPU-side memcpy into staging buffers far faster, and
+        // HOST_COHERENT keeps visibility without explicit Flush/Invalidate. Preferred, not
+        // required, so devices without a cached coherent type still allocate fine.
+        auto const mali_flags = (device.IsMali() && usage != MemoryUsage::DeviceLocal &&
+                                 usage != MemoryUsage::Download)
+            ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : 0;
         const VmaAllocationCreateInfo alloc_ci = {
             .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | MemoryUsageVmaFlags(usage),
             .usage = MemoryUsageVma(usage),
             .requiredFlags = 0,
-            .preferredFlags = MemoryUsagePreferredVmaFlags(usage) | anv_flags,
+            .preferredFlags = MemoryUsagePreferredVmaFlags(usage) | anv_flags | mali_flags,
             .memoryTypeBits = usage == MemoryUsage::Stream
                                   ? 0u
                                   : MemoryTypeBitsFor(usage, valid_memory_types),

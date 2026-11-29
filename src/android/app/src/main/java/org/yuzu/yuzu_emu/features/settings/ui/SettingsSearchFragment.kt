@@ -86,7 +86,13 @@ class SettingsSearchFragment : Fragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(SEARCH_TEXT, binding.searchText.text.toString())
+        _binding?.let { outState.putString(SEARCH_TEXT, it.searchText.text.toString()) }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        settingsAdapter = null
+        _binding = null
     }
 
     private fun search() {

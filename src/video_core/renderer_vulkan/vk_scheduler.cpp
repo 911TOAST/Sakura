@@ -123,15 +123,40 @@ void Scheduler::RecordDraw(const BurstDrawParams& draw) {
     }
 }
 
+size_t Scheduler::CommandChunk::RecordBurst(const BurstDrawParams* draws, size_t count,
+                                          bool indexed) {
+    static_assert(alignof(BurstCommand) >= alignof(BurstDrawParams) ||
+                      sizeof(BurstCommand) % alignof(BurstDrawParams) == 0,
+                  "BurstDrawParams must be aligned right after BurstCommand");
+    const size_t aligned = Common::AlignUp(command_offset, alignof(BurstCommand));
+    if (aligned + sizeof(BurstCommand) + sizeof(BurstDrawParams) > sizeof(data)) {
+        return 0;
+    }
+    const size_t max_fit = (sizeof(data) - aligned - sizeof(BurstCommand)) / sizeof(BurstDrawParams);
+    const size_t n = std::min(count, max_fit);
+    Command* const current_last = last;
+    auto* const cmd = new (data.data() + aligned) BurstCommand(static_cast<u32>(n), indexed);
+    std::memcpy(cmd + 1, draws, n * sizeof(BurstDrawParams));
+    last = cmd;
+    if (current_last) {
+        current_last->SetNext(last);
+    } else {
+        first = last;
+    }
+    command_offset = aligned + sizeof(BurstCommand) + n * sizeof(BurstDrawParams);
+    return n;
+}
+
 void Scheduler::FlushDrawBurst() {
     if (draw_burst.empty()) {
         return;
     }
-    std::vector<BurstDrawParams> burst = std::move(draw_burst);
-    draw_burst.clear();
+    const size_t total = draw_burst.size();
     const bool indexed = draw_burst_indexed;
-    auto run = [draws = std::move(burst), indexed](vk::CommandBuffer cmdbuf) {
-        for (const BurstDrawParams& draw : draws) {
+    if (total == 1) {
+        const BurstDrawParams draw = draw_burst[0];
+        draw_burst.clear();
+        auto run = [draw, indexed](vk::CommandBuffer cmdbuf) {
             if (indexed) {
                 cmdbuf.DrawIndexed(draw.num_vertices, draw.num_instances, draw.first_index,
                                    draw.base_vertex, draw.base_instance);
@@ -139,14 +164,28 @@ void Scheduler::FlushDrawBurst() {
                 cmdbuf.Draw(draw.num_vertices, draw.num_instances, draw.base_vertex,
                             draw.base_instance);
             }
+        };
+        if (chunk->Record(run)) {
+            stats.draw_burst_groups.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            DispatchWork();
+            (void)chunk->Record(run);
         }
-    };
-    if (chunk->Record(run)) {
-        stats.draw_burst_groups.fetch_add(1, std::memory_order_relaxed);
-    } else {
-        DispatchWork();
-        (void)chunk->Record(run);
+        return;
     }
+    size_t offset = 0;
+    while (offset < total) {
+        const size_t recorded =
+            chunk->RecordBurst(draw_burst.data() + offset, total - offset, indexed);
+        if (recorded > 0) {
+            offset += recorded;
+            stats.draw_burst_groups.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (offset < total) {
+            DispatchWork();
+        }
+    }
+    draw_burst.clear();
 }
 
 u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
@@ -249,7 +288,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, bool general_l
     state.framebuffer_ptr = framebuffer;
     state.general_layout = general_layout;
     state.feedback_layout = feedback_layout;
-    current_pass_slot = std::make_shared<std::atomic<VkRenderPass>>(renderpass);
+    current_pass_slot = AcquirePassSlot(renderpass);
     ++render_pass_serial;
     stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
 
@@ -266,7 +305,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, bool general_l
         const VkRenderPassBeginInfo renderpass_bi{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,
-            .renderPass = slot->load(std::memory_order_acquire),
+            .renderPass = slot->pass.load(std::memory_order_acquire),
             .framebuffer = framebuffer_handle,
             .renderArea =
                 {
@@ -314,7 +353,7 @@ bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
     state.framebuffer_ptr = framebuffer;
     state.general_layout = false;
     state.feedback_layout = false;
-    current_pass_slot = std::make_shared<std::atomic<VkRenderPass>>(renderpass);
+    current_pass_slot = AcquirePassSlot(renderpass);
     ++render_pass_serial;
     stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
 
@@ -329,7 +368,7 @@ bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
         const VkRenderPassBeginInfo renderpass_bi{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,
-            .renderPass = slot->load(std::memory_order_acquire),
+            .renderPass = slot->pass.load(std::memory_order_acquire),
             .framebuffer = framebuffer_handle,
             .renderArea =
                 {
@@ -665,7 +704,7 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
                                  ? StoreElideMask(*state.framebuffer_ptr, *next_framebuffer)
                                  : u16{0};
             if (mask != 0) {
-                current_pass_slot->store(
+                current_pass_slot->pass.store(
                     state.framebuffer_ptr->RenderPassStoreElide(mask, state.general_layout,
                                                                 state.feedback_layout,
                                                                 state.renderpass_is_clear),
@@ -685,7 +724,7 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
         query_cache->CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, false);
         query_cache->NotifySegment(false);
 
-        Record([has_transform_feedback = device.IsExtTransformFeedbackSupported()](
+        Record([used_transform_feedback = pass_used_transform_feedback](
                   vk::CommandBuffer cmdbuf) {
             // The render pass declares its own exit dependency (subpass 0 -> VK_SUBPASS_EXTERNAL),
             // which already makes every attachment write visible to all later commands. The
@@ -693,7 +732,7 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
             // that dependency, and on a tiler it forced a resolve/writeback of every attachment at
             // every pass end (up to 25 MiB at 1220x2712 for colour plus depth) for no pixels.
             cmdbuf.EndRenderPass();
-            if (has_transform_feedback) {
+            if (used_transform_feedback) {
                 static constexpr VkMemoryBarrier XFB_OUTPUT_BARRIER{
                     .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -705,6 +744,7 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
                                        0, XFB_OUTPUT_BARRIER);
             }
         });
+        pass_used_transform_feedback = false;
 
         state.renderpass = VkRenderPass{};
         state.renderpass_is_clear = false;
@@ -712,6 +752,30 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
         current_pass_slot.reset();
     }
 
+
+Scheduler::PassSlotRef Scheduler::AcquirePassSlot(VkRenderPass initial_pass) {
+    PassSlot* slot = nullptr;
+    {
+        std::scoped_lock rl{reserve_mutex};
+        if (!pass_slot_reserve.empty()) {
+            slot = pass_slot_reserve.back();
+            pass_slot_reserve.pop_back();
+        } else {
+            auto created = std::make_unique<PassSlot>();
+            created->owner = this;
+            slot = created.get();
+            pass_slot_storage.push_back(std::move(created));
+        }
+    }
+    slot->pass.store(initial_pass, std::memory_order_relaxed);
+    slot->ref_count.store(1, std::memory_order_relaxed);
+    return PassSlotRef{slot};
+}
+
+void Scheduler::ReleasePassSlot(PassSlot* slot) {
+    std::scoped_lock rl{reserve_mutex};
+    pass_slot_reserve.push_back(slot);
+}
 
 void Scheduler::AcquireNewChunk() {
     std::scoped_lock rl{reserve_mutex};

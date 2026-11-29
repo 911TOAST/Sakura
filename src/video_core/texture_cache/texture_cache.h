@@ -433,7 +433,7 @@ bool TextureCache<P>::RescaleRenderTargets() {
         }
         check_rescale(render_targets.depth_buffer_id, tmp_depth_image);
 
-        if (can_rescale) {
+        if (can_rescale && !Settings::values.renderer_no_texture_rescale.GetValue()) {
             rescaled = any_rescaled || scale_rating >= 2;
             const auto scale_up = [this](ImageId image_id) {
                 if (image_id != CORRUPT_ID) {
@@ -2522,13 +2522,13 @@ void TextureCache<P>::UnregisterImage(ImageId image_id) {
     image.flags &= ~ImageFlagBits::BadOverlap;
     lru_cache.Free(image.lru_index);
     const auto& clear_page_table =
-        [image_id](u64 page, ankerl::unordered_dense::map<u64, std::vector<ImageId>, Common::IdentityHash<u64>>& selected_page_table) {
+        [image_id](u64 page, ankerl::unordered_dense::map<u64, boost::container::small_vector<ImageId, 1>, Common::IdentityHash<u64>>& selected_page_table) {
             const auto page_it = selected_page_table.find(page);
             if (page_it == selected_page_table.end()) {
                 ASSERT_MSG(false, "Unregistering unregistered page=0x{:x}", page << YUZU_PAGEBITS);
                 return;
             }
-            std::vector<ImageId>& image_ids = page_it->second;
+            boost::container::small_vector<ImageId, 1>& image_ids = page_it->second;
             const auto vector_it = std::ranges::find(image_ids, image_id);
             if (vector_it == image_ids.end()) {
                 ASSERT_MSG(false, "Unregistering unregistered image in page=0x{:x}",
@@ -2548,7 +2548,7 @@ void TextureCache<P>::UnregisterImage(ImageId image_id) {
                 ASSERT_MSG(false, "Unregistering unregistered page=0x{:x}", page << YUZU_PAGEBITS);
                 return;
             }
-            std::vector<ImageMapId>& image_map_ids = page_it->second;
+            boost::container::small_vector<ImageMapId, 1>& image_map_ids = page_it->second;
             const auto vector_it = std::ranges::find(image_map_ids, map_id);
             if (vector_it == image_map_ids.end()) {
                 ASSERT_MSG(false, "Unregistering unregistered image in page=0x{:x}",
@@ -2576,7 +2576,7 @@ void TextureCache<P>::UnregisterImage(ImageId image_id) {
                 ASSERT_MSG(false, "Unregistering unregistered page=0x{:x}", page << YUZU_PAGEBITS);
                 return;
             }
-            std::vector<ImageMapId>& image_map_ids = page_it->second;
+            boost::container::small_vector<ImageMapId, 1>& image_map_ids = page_it->second;
             auto vector_it = image_map_ids.begin();
             while (vector_it != image_map_ids.end()) {
                 ImageMapView& map = slot_map_views[*vector_it];
@@ -2808,7 +2808,7 @@ void TextureCache<P>::SynchronizeAliases(ImageId image_id) {
     }
     const bool can_rescale = ImageCanRescale(image);
     if (any_rescaled) {
-        if (can_rescale) {
+        if (can_rescale && !Settings::values.renderer_no_texture_rescale.GetValue()) {
             ScaleUp(image);
         } else {
             ScaleDown(image);

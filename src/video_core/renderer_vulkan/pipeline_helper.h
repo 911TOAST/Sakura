@@ -219,7 +219,8 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                                  GuestDescriptorQueue& guest_descriptor_queue,
                                  const Shader::Info& info, RescalingPushConstant& rescaling,
                                  const VideoCommon::SamplerId*& samplers,
-                                 const VideoCommon::ImageViewInOut*& views) {
+                                 const VideoCommon::ImageViewInOut*& views,
+                                 bool manual_shadow_compare) {
     const u32 num_texture_buffers = Shader::NumDescriptors(info.texture_buffer_descriptors);
     const u32 num_image_buffers = Shader::NumDescriptors(info.image_buffer_descriptors);
     views += num_texture_buffers;
@@ -255,11 +256,14 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                 VideoCore::Surface::IsPixelFormatInteger(image_view.format)) {
                 vk_sampler = sampler.HandleWithNearestFilter();
             }
-            // TEMPORARY DEBUG (black models on Mali): when manual depth-compare is enabled via
-            // shadow_compare_manual_flip, sample depth textures WITHOUT the hardware compare.
+            // Manual depth-compare: on ARM Mali r44 the in-shader manual compare is forced
+            // (vk_pipeline_cache.cpp, NeedsManualShadowCompare); depth textures must then be
+            // sampled WITHOUT the hardware compare. Keep the settings as the healthy-driver
+            // override, with the same pairing the profile uses.
             if (desc.is_depth && sampler.HasDepthComparison() &&
                 ((Settings::values.shadow_compare_bypass.GetValue() &&
                   Settings::values.shadow_compare_manual_flip.GetValue()) ||
+                 manual_shadow_compare ||
                  !image_view.SupportsDepthComparison())) {
                 vk_sampler = sampler.HandleWithoutDepthComparison();
             }

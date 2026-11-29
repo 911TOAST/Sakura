@@ -278,6 +278,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     if (Settings::values.renderer_draw_state_cache.GetValue()) {
         reuse_draw_state = cached_pipeline == pipeline && cached_engine == maxwell3d &&
                            cached_is_indexed == is_indexed &&
+                           cached_topology == maxwell3d->draw_manager.draw_state.topology &&
                            cached_register_epoch == maxwell3d->register_epoch &&
                            cached_invalidation_epoch == invalidation_epoch &&
                            cached_renderpass_serial == scheduler.RenderPassSerial();
@@ -293,6 +294,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
         cached_pipeline = pipeline;
         cached_engine = maxwell3d;
         cached_is_indexed = is_indexed;
+        cached_topology = maxwell3d->draw_manager.draw_state.topology;
         cached_register_epoch = maxwell3d->register_epoch;
         cached_invalidation_epoch = invalidation_epoch;
         cached_renderpass_serial = scheduler.RenderPassSerial();
@@ -1391,7 +1393,15 @@ void RasterizerVulkan::UpdateDynamicStates(GraphicsPipeline* pipeline) {
         flags[Dirty::PrimitiveRestartEnable] = true;
     }
 
+    // Viewports always run: they also track ASR rescale jit state that has no dedicated flag.
     UpdateViewportsState(regs);
+
+    // Fast path: every remaining dynamic state is guarded by a dirty bit; when the whole
+    // dynamic-state mask is clean, none of the Update*() calls below would record anything.
+    if (!state_tracker.AnyDynamicStateDirty()) {
+        return;
+    }
+
     UpdateScissorsState(regs);
     UpdateDepthBias(regs);
     UpdateBlendConstants(regs);
@@ -1487,6 +1497,8 @@ void RasterizerVulkan::HandleTransformFeedback() {
     query_cache.CounterEnable(VideoCommon::QueryType::StreamingByteCount,
                               regs.transform_feedback_enabled);
     if (regs.transform_feedback_enabled != 0) {
+        // Mark the open render pass so its end-of-pass XFB output barrier is recorded.
+        scheduler.NotifyTransformFeedback();
         // Log extension usage for transform feedback
         if (GPU::Logging::IsActive()) {
             GPU::Logging::GPULogger::GetInstance().LogExtensionUsage(

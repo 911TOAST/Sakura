@@ -7,11 +7,12 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import coil.load
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
@@ -29,6 +30,7 @@ import org.yuzu.yuzu_emu.network.DiscordAuthCoordinator
 import org.yuzu.yuzu_emu.network.DiscordOAuth
 import org.yuzu.yuzu_emu.network.DiscordPresence
 import org.yuzu.yuzu_emu.utils.NativeConfig
+import org.yuzu.yuzu_emu.ui.theme.SakuraActivity
 
 /**
  * Discord Rich Presence, built around "sign in once, never touch it again".
@@ -37,7 +39,7 @@ import org.yuzu.yuzu_emu.utils.NativeConfig
  * now. There is nothing to configure: the presence is always the running game's title and cover
  * art, published by the signed-in account. The switch saves itself; there is no save button.
  */
-class DiscordPresenceActivity : AppCompatActivity() {
+class DiscordPresenceActivity : SakuraActivity() {
 
     private lateinit var switchEnable: MaterialSwitch
     private lateinit var buttonSignIn: MaterialButton
@@ -50,7 +52,12 @@ class DiscordPresenceActivity : AppCompatActivity() {
     private lateinit var textStatus: TextView
 
     private val statusListener: (String) -> Unit = { message ->
-        runOnUiThread { textStatus.text = message }
+        runOnUiThread {
+            // The listener can outlive the current activity instance by one tick.
+            if (!isDestroyed && !isFinishing) {
+                textStatus.text = message
+            }
+        }
     }
 
     /** The authorisation currently in flight in the browser, or null between attempts. */
@@ -90,6 +97,42 @@ class DiscordPresenceActivity : AppCompatActivity() {
         // The switch saves itself the same way: a short debounce, then the change applies and
         // the presence follows. The job dies with the lifecycle, so no save outlives the page.
         switchEnable.setOnCheckedChangeListener { _, _ -> scheduleSave() }
+
+        // The browser comes back through DiscordOAuthCallbackActivity, which emits its redirect
+        // here; completing it does a network call, so that part leaves the main thread.
+        // repeatOnLifecycle cancels the collector on every stop, so foreground cycles (browser
+        // round-trips included) no longer stack duplicate collectors and network calls.
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                DiscordAuthCoordinator.redirects.collect { redirect ->
+                    val session = authorizationSession ?: return@collect
+                    if (redirect.getQueryParameter("state") != session.state) {
+                        return@collect
+                    }
+                    val result = withContext(Dispatchers.IO) {
+                        DiscordOAuth.completeAuthorization(session, redirect)
+                    }
+                    result.onSuccess { authSession ->
+                        authorizationSession = null
+                        DiscordOAuth.saveSession(authSession)
+                        // Signing in IS enabling presence: no second switch to find. onSignedIn
+                        // saves the config and connects.
+                        switchEnable.isChecked = true
+                        DiscordPresence.onSignedIn()
+                        NativeConfig.saveGlobalConfig()
+                        refreshSignInCard()
+                        refreshPreview()
+                        textStatus.text = authSession.account?.displayName?.takeIf { it.isNotBlank() }
+                            ?.let { getString(R.string.discord_signed_in_as, it) }
+                            ?: getString(R.string.discord_authorization_success)
+                    }.onFailure { error ->
+                        authorizationSession = null
+                        textStatus.text = error.message
+                            ?: getString(R.string.discord_authorization_failed)
+                    }
+                }
+            }
+        }
     }
 
     private fun scheduleSave() {
@@ -114,38 +157,6 @@ class DiscordPresenceActivity : AppCompatActivity() {
         }
         refreshSignInCard()
         refreshPreview()
-
-        // The browser comes back through DiscordOAuthCallbackActivity, which emits its redirect
-        // here; completing it does a network call, so that part leaves the main thread.
-        lifecycleScope.launch {
-            DiscordAuthCoordinator.redirects.collect { redirect ->
-                val session = authorizationSession ?: return@collect
-                if (redirect.getQueryParameter("state") != session.state) {
-                    return@collect
-                }
-                val result = withContext(Dispatchers.IO) {
-                    DiscordOAuth.completeAuthorization(session, redirect)
-                }
-                result.onSuccess { authSession ->
-                    authorizationSession = null
-                    DiscordOAuth.saveSession(authSession)
-                    // Signing in IS enabling presence: no second switch to find. onSignedIn
-                    // saves the config and connects.
-                    switchEnable.isChecked = true
-                    DiscordPresence.onSignedIn()
-                    NativeConfig.saveGlobalConfig()
-                    refreshSignInCard()
-                    refreshPreview()
-                    textStatus.text = authSession.account?.displayName?.takeIf { it.isNotBlank() }
-                        ?.let { getString(R.string.discord_signed_in_as, it) }
-                        ?: getString(R.string.discord_authorization_success)
-                }.onFailure { error ->
-                    authorizationSession = null
-                    textStatus.text = error.message
-                        ?: getString(R.string.discord_authorization_failed)
-                }
-            }
-        }
     }
 
     private fun launchSignIn() {

@@ -41,7 +41,7 @@ if (SAKURA_OPTIMIZED)
         # translation units could not see was dead, and the smaller text footprint leaves more
         # of the hot JIT/renderer path in the instruction cache.
         add_compile_options(-ffunction-sections -fdata-sections)
-        add_link_options(-Wl,--gc-sections -Wl,--icf=safe -Wl,-O2)
+        add_link_options(-Wl,--gc-sections -Wl,--icf=safe -Wl,-O2 -Wl,--lto-O3)
     endif()
 endif()
 

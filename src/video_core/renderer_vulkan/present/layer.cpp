@@ -114,14 +114,16 @@ void Layer::ConfigureDraw(const Device& device, PresentPushConstants* out_push_c
 
     // Finish any pending renderpass
     scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::PresentFilter);
-    scheduler.Wait(resource_ticks[image_index]);
+    if (!use_accelerated) {
+        // Only the CPU-upload path touches raw_images[image_index]; wait for its previous
+        // frame's use there. The accelerated path never touches that slot, so waiting on the
+        // tick would stall presentation for work that does not matter.
+        scheduler.Wait(resource_ticks[image_index]);
+        UpdateRawImage(framebuffer, image_index);
+    }
     SCOPE_EXIT {
         resource_ticks[image_index] = scheduler.CurrentTick();
     };
-
-    if (!use_accelerated) {
-        UpdateRawImage(framebuffer, image_index);
-    }
 
     VkImage source_image = texture_info ? texture_info->image : *raw_images[image_index];
     VkImageView source_image_view =
@@ -358,7 +360,7 @@ void Layer::UpdateRawImage(const Tegra::FramebufferConfig& framebuffer, size_t i
         Tegra::Texture::UnswizzleTexture(
             mapped_span.subspan(image_offset, linear_size), std::span(host_ptr, tiled_size),
             bytes_per_pixel, framebuffer.width, framebuffer.height, 1, block_height_log2, 0);
-        buffer.Flush();  // Ensure host writes are visible before the GPU copy.
+        buffer.Flush(image_offset, linear_size); // Ensure host writes are visible before the GPU copy.
     }
 
     const VkBufferImageCopy copy{

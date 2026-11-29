@@ -268,6 +268,8 @@ android {
                     // skipping ELF semantic-interposition checks removes a loader
                     // indirection the default NDK flags would otherwise keep.
                     cppFlags.add("-fno-semantic-interposition")
+                    // Allow Clang to fuse FP multiply+add into single-cycle FMADD/FMLA.
+                    cppFlags.add("-ffp-contract=fast")
                 }
             }
 
