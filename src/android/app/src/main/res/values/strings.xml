@@ -1080,6 +1080,9 @@
         <string name="shader_cache_incompatible">Incompatible shader cache</string>
         <string name="shader_cache_incompatible_description">This cache was exported from a different device or GPU driver and was not imported to avoid crashes.</string>
     <string name="driver_shader_wipe_dialog_title">Shaders Cleared</string>
+    <string name="driver_test_banner_pending">Testing driver “%1$s”. If a game crashes on launch, it will be reverted to the stock driver automatically.</string>
+    <string name="driver_test_banner_reverted">The app crashed while driver “%1$s” was active. It was reverted to the stock driver — pick another driver or re-test this one below.</string>
+    <string name="driver_reset_stock">Reset to stock driver</string>
     <string name="driver_shader_wipe_dialog_message">Sakura cleared the shader cache after a GPU driver change to prevent crashes and graphical corruption. You may experience some stuttering while shaders rebuild.</string>
     <string name="addons_game">Addons: %1$s</string>
     <string name="save_data">Save data</string>

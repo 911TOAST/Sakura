@@ -20,6 +20,8 @@ import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.features.settings.model.StringSetting
 import org.yuzu.yuzu_emu.features.settings.utils.SettingsFile
 import org.yuzu.yuzu_emu.model.Driver.Companion.toDriver
+import org.yuzu.yuzu_emu.utils.CrashReporter
+import org.yuzu.yuzu_emu.utils.DriverTestMode
 import org.yuzu.yuzu_emu.utils.GpuDriverHelper
 import org.yuzu.yuzu_emu.utils.Log
 import org.yuzu.yuzu_emu.NativeLibrary
@@ -64,10 +66,56 @@ class DriverViewModel : ViewModel() {
     private val _shouldShowDriverShaderDialog = MutableStateFlow(false)
     val shouldShowDriverShaderDialog: StateFlow<Boolean> get() = _shouldShowDriverShaderDialog
 
+    /**
+     * One-shot banner for the driver manager screen: a driver is being tested and will be
+     * reverted on crash, or a tested driver already crashed and was reverted. Null = no banner.
+     */
+    data class TestBanner(val messageRes: Int, val driverName: String)
+
+    private val _driverTestBanner = MutableStateFlow<TestBanner?>(null)
+    val driverTestBanner: StateFlow<TestBanner?> get() = _driverTestBanner
+
     init {
         updateDriverList()
         updateDriverNameForGame(null)
         previousDriverPath = StringSetting.DRIVER_PATH.getString()
+        evaluateDriverTestState()
+    }
+
+    /**
+     * Test & Keep / Auto-Revert: at app start, decide what happened to the driver that was set
+     * for testing. A crash report newer than the test record reverts the driver; a launch that
+     * survived keeps it; anything else keeps the record and shows the "testing" banner.
+     */
+    private fun evaluateDriverTestState() {
+        val pending = DriverTestMode.pending() ?: return
+        val crashTime = CrashReporter.peekCrashTime(YuzuApplication.appContext)
+        // Small slack: the report's second-level timestamp may precede the record by a moment.
+        val crashedDuringTest = crashTime != null && crashTime >= pending.sinceMs - 5_000
+
+        if (crashedDuringTest) {
+            // Revert to whatever was active before the test driver — usually the stock driver.
+            Log.warning(
+                "[DriverViewModel] Crash detected while testing driver '${pending.name}'; " +
+                    "reverting to the previous driver"
+            )
+            StringSetting.DRIVER_PATH.setString(pending.previousPath)
+            NativeConfig.saveGlobalConfig()
+            previousDriverPath = pending.previousPath
+            updateDriverList()
+            updateName()
+            _driverTestBanner.value = TestBanner(R.string.driver_test_banner_reverted, pending.name)
+            DriverTestMode.clear()
+            return
+        }
+
+        if (pending.launchedSinceTest) {
+            // The app survived a full session with this driver: keep it, silently.
+            DriverTestMode.clear()
+            return
+        }
+
+        _driverTestBanner.value = TestBanner(R.string.driver_test_banner_pending, pending.name)
     }
 
     fun reloadDriverData() {
@@ -140,10 +188,34 @@ class DriverViewModel : ViewModel() {
         } else {
             StringSetting.DRIVER_PATH.setString(driverData[safePosition - 1].first)
         }
+        // Test & Keep: remember the newly activated custom driver so a crash at the next launch
+        // can be reverted automatically. Only global selections are tracked; per-game overrides
+        // would otherwise be reverted into the global config. Captured before previousDriverPath
+        // is updated below.
+        val pathBeforeSelection = previousDriverPath
         previousDriverPath = newDriverPath
+        if (!NativeConfig.isPerGameConfigLoaded()) {
+            val pendingTest = DriverTestMode.pending()
+            when {
+                // Selecting the stock driver resolves the test: keep it, clear the record.
+                newDriverPath.isEmpty() -> DriverTestMode.clear()
+                // Re-record only when the tested driver actually changed.
+                newDriverPath != pathBeforeSelection &&
+                    newDriverPath != pendingTest?.path ->
+                    DriverTestMode.record(
+                        newDriverPath,
+                        driverNameForPath(newDriverPath),
+                        pathBeforeSelection
+                    )
+            }
+        }
         // Header card: the name/version flow is the one the next launch will actually load.
         updateName()
     }
+
+    private fun driverNameForPath(path: String): String =
+        driverData.firstOrNull { it.first == path }?.second?.name
+            ?: File(path).nameWithoutPath
 
     /**
      * Drops the per-game driver override and keeps the header in sync with the global driver.
@@ -238,6 +310,11 @@ class DriverViewModel : ViewModel() {
         _isDriverReady.value = false
 
         val selectedDriverFile = File(StringSetting.DRIVER_PATH.getString())
+        // A launch with the tested driver is under way: if the app survives it, the driver is
+        // kept; if the process dies, the crash report at the next start reverts it.
+        if (selectedDriverFile.path.isNotEmpty()) {
+            DriverTestMode.markLaunched(selectedDriverFile.path)
+        }
         val selectedDriverMetadata = GpuDriverHelper.customDriverSettingData
         if (GpuDriverHelper.installedCustomDriverData == selectedDriverMetadata) {
             setDriverReady()

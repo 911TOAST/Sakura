@@ -5,4 +5,8 @@
         android:id="@+id/menu_driver_use_global"
         android:title="@string/use_global_setting" />
 
+    <item
+        android:id="@+id/menu_driver_reset_stock"
+        android:title="@string/driver_reset_stock" />
+
 </menu>

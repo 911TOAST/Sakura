@@ -64,23 +64,36 @@ class DriverManagerFragment : Fragment() {
         homeViewModel.setStatusBarShadeVisibility(visible = false)
 
         driverViewModel.onOpenDriverManager(args.game)
-        if (NativeConfig.isPerGameConfigLoaded()) {
-            binding.toolbarDrivers.inflateMenu(R.menu.menu_driver_manager)
-            driverViewModel.showClearButton(!StringSetting.DRIVER_PATH.global)
-            binding.toolbarDrivers.setOnMenuItemClickListener {
-                when (it.itemId) {
-                    R.id.menu_driver_use_global -> {
-                        driverViewModel.onUseGlobalDriver()
-                        (binding.listDrivers.adapter as DriverAdapter)
-                            .replaceList(driverViewModel.driverList.value)
-                        driverViewModel.showClearButton(false)
-                        true
-                    }
-
-                    else -> false
+        // The reset-to-stock action must be reachable in both modes: after a crash on launch
+        // with a custom driver, this screen may be the first thing the user opens.
+        binding.toolbarDrivers.inflateMenu(R.menu.menu_driver_manager)
+        binding.toolbarDrivers.menu.findItem(R.id.menu_driver_use_global).isVisible =
+            NativeConfig.isPerGameConfigLoaded()
+        binding.toolbarDrivers.setOnMenuItemClickListener {
+            when (it.itemId) {
+                R.id.menu_driver_use_global -> {
+                    driverViewModel.onUseGlobalDriver()
+                    (binding.listDrivers.adapter as DriverAdapter)
+                        .replaceList(driverViewModel.driverList.value)
+                    driverViewModel.showClearButton(false)
+                    true
                 }
-            }
 
+                // Prominent escape hatch: always available, even when the app crashed on
+                // launch with a custom driver and the user opened this screen first.
+                R.id.menu_driver_reset_stock -> {
+                    driverViewModel.onDriverSelected(0)
+                    (binding.listDrivers.adapter as DriverAdapter)
+                        .replaceList(driverViewModel.driverList.value)
+                    true
+                }
+
+                else -> false
+            }
+        }
+
+        if (NativeConfig.isPerGameConfigLoaded()) {
+            driverViewModel.showClearButton(!StringSetting.DRIVER_PATH.global)
             driverViewModel.showClearButton.collect(viewLifecycleOwner) {
                 binding.toolbarDrivers.menu.findItem(R.id.menu_driver_use_global).isVisible = it
             }
@@ -89,6 +102,15 @@ class DriverManagerFragment : Fragment() {
         driverViewModel.shouldShowDriverShaderDialog.collect(viewLifecycleOwner) { shouldShow ->
             if (shouldShow) {
                 showDriverShaderWipeDialog()
+            }
+        }
+
+        // Test & Keep / Auto-Revert banner: a driver is under test, or one was reverted
+        // because a game crashed while it was active.
+        driverViewModel.driverTestBanner.collect(viewLifecycleOwner) { banner ->
+            binding.cardDriverTestBanner.isVisible = banner != null
+            if (banner != null) {
+                binding.textDriverTestBanner.text = getString(banner.messageRes, banner.driverName)
             }
         }
 

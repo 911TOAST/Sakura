@@ -99,6 +99,21 @@ object CrashReporter {
         runCatching { reportFile(context).takeIf { it.exists() }?.readText() }.getOrNull()
 
     /**
+     * The wall-clock time the recorded crash happened, parsed from the report's "Time:" line, or
+     * null when there is no report or its header cannot be parsed. Used by the driver Test &
+     * Keep flow to only react to crashes that happened after a driver was set for testing.
+     */
+    fun peekCrashTime(context: Context): Long? {
+        val report = peek(context) ?: return null
+        val timeLine = report.lineSequence().firstOrNull { it.startsWith("Time: ") } ?: return null
+        return runCatching {
+            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                .parse(timeLine.removePrefix("Time: ").trim())
+                ?.time
+        }.getOrNull()
+    }
+
+    /**
      * Shows a single-line headline of the last crash as a toast from Application.onCreate.
      * The in-app dialog cannot help if the app dies before MainActivity finishes, and this can.
      * The report is renamed afterwards so it only interrupts once.
