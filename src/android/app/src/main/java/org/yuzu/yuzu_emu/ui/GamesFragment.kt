@@ -13,7 +13,6 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -1000,7 +999,7 @@ class GamesFragment : Fragment() {
 
         val card = binding.searchBackground
         val container = binding.searchContainer
-        val bubbleIcon = binding.searchBubbleIcon
+        val bubbleIcon = binding.searchBubbleIcon ?: return
         val fullWidth = binding.frameSearch.width
         val bubbleWidth = resources.getDimensionPixelSize(R.dimen.m3_search_height)
         searchMorphAnimator?.cancel()
