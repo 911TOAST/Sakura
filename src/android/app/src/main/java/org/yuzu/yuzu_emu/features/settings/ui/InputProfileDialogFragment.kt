@@ -14,7 +14,6 @@ import android.widget.Toast
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.activityViewModels
 import androidx.recyclerview.widget.LinearLayoutManager
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.databinding.DialogInputProfilesBinding
 import org.yuzu.yuzu_emu.features.settings.model.view.InputProfileSetting
@@ -36,9 +35,17 @@ class InputProfileDialogFragment : DialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        // After activity recreation this fragment can be restored even when clickedItem is gone
+        // (or holds the wrong type); a force-cast would crash. Dismiss and return an empty
+        // dialog instead.
+        val item = settingsViewModel.clickedItem as? InputProfileSetting
+        if (item == null) {
+            dismissAllowingStateLoss()
+            return androidx.appcompat.app.AlertDialog.Builder(requireContext()).create()
+        }
         binding = DialogInputProfilesBinding.inflate(layoutInflater)
 
-        setting = settingsViewModel.clickedItem as InputProfileSetting
+        setting = item
         val options = mutableListOf<ProfileItem>().apply {
             add(
                 NewProfileItem(

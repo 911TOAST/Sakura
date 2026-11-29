@@ -74,16 +74,22 @@ class ProgressDialogFragment : DialogFragment() {
             if (it) {
                 dismiss()
                 when (val result = taskViewModel.result.value) {
-                    is String -> Toast.makeText(
+                    is String -> if (isAdded) Toast.makeText(
                         requireContext(),
                         result,
                         Toast.LENGTH_LONG
                     ).show()
 
-                    is MessageDialogFragment -> result.show(
-                        requireActivity().supportFragmentManager,
-                        MessageDialogFragment.TAG
-                    )
+                    is MessageDialogFragment -> {
+                        // Showing a dialog while the fragment manager already saved its state
+                        // throws IllegalStateException; skip instead of crashing.
+                        if (isAdded && !requireActivity().supportFragmentManager.isStateSaved) {
+                            result.show(
+                                requireActivity().supportFragmentManager,
+                                MessageDialogFragment.TAG
+                            )
+                        }
+                    }
 
                     else -> {
                         // Do nothing
@@ -120,8 +126,10 @@ class ProgressDialogFragment : DialogFragment() {
     // Setting the OnClickListener again after the dialog is shown overrides this behavior.
     override fun onResume() {
         super.onResume()
-        val alertDialog = dialog as AlertDialog
-        val negativeButton = alertDialog.getButton(Dialog.BUTTON_NEGATIVE)
+        // After activity recreation the dialog may not (yet) be a Material AlertDialog, or the
+        // negative button may not exist (cancellable=false); avoid ClassCastException / NPE.
+        val alertDialog = dialog as? AlertDialog ?: return
+        val negativeButton = alertDialog.getButton(Dialog.BUTTON_NEGATIVE) ?: return
         negativeButton.setOnClickListener {
             alertDialog.setTitle(getString(R.string.cancelling))
             binding.progressBar.isIndeterminate = true

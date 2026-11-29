@@ -148,6 +148,11 @@ class GamePropertiesFragment : Fragment() {
         setInsets()
     }
 
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+
     override fun onDestroy() {
         val isChangingConfigurations = activity?.isChangingConfigurations == true
         super.onDestroy()

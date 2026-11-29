@@ -1043,6 +1043,10 @@ class GamesFragment : Fragment() {
     }
 
     private fun updateButtonsVisibility() {
+        // Called from observers that can fire after the view is destroyed.
+        if (_binding == null) {
+            return
+        }
         val showQLaunch = BooleanSetting.ENABLE_QLAUNCH_BUTTON.getBoolean()
         val isFirmwareAvailable = NativeLibrary.isFirmwareAvailable()
 

@@ -15,14 +15,12 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.view.MotionEvent
-import android.view.ContextThemeWrapper
 import android.os.Handler
 import android.os.Looper
 import androidx.appcompat.app.AlertDialog
 import androidx.core.view.isVisible
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.activityViewModels
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.databinding.DialogEditTextBinding
@@ -40,8 +38,8 @@ import org.yuzu.yuzu_emu.features.settings.model.view.SliderSetting
 import org.yuzu.yuzu_emu.features.settings.model.view.SpinBoxSetting
 import org.yuzu.yuzu_emu.features.settings.model.view.StringInputSetting
 import org.yuzu.yuzu_emu.features.settings.model.view.StringSingleChoiceSetting
-import org.yuzu.yuzu_emu.ui.theme.ThemeController
 import org.yuzu.yuzu_emu.utils.Log
+import org.yuzu.yuzu_emu.utils.SakuraDialogs
 import org.yuzu.yuzu_emu.utils.ParamPackage
 import org.yuzu.yuzu_emu.utils.collect
 
@@ -77,25 +75,24 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
      * 2. an explicit wrapper carrying the resolved palette theme;
      * 3. a plain AppCompat builder — no Material enforcement, plainer styling, app stays alive.
      */
-    private fun dialogBuilder(): AlertDialog.Builder =
-        try {
-            MaterialAlertDialogBuilder(requireContext())
-        } catch (first: IllegalArgumentException) {
-            Log.warning(
-                "dialogBuilder: activity theme rejected (${first.message}); " +
-                    "context=${requireContext().javaClass.simpleName}"
-            )
-            try {
-                MaterialAlertDialogBuilder(
-                    ContextThemeWrapper(requireContext(), ThemeController.current().xmlTheme())
-                )
-            } catch (second: IllegalArgumentException) {
-                Log.warning("dialogBuilder: palette wrapper rejected too; using AppCompat builder")
-                AlertDialog.Builder(requireContext())
-            }
-        }
+    private fun dialogBuilder(): AlertDialog.Builder = SakuraDialogs.builder(requireContext())
+
+    /**
+     * After activity recreation a restored DialogFragment can run onCreateDialog() even when
+     * onCreate() already dismissed it, and settingsViewModel.clickedItem is then gone (or has a
+     * different type than the restored argument). Force-casting it crashes; instead dismiss
+     * silently and hand back a minimal empty dialog so restoration never throws.
+     */
+    private fun safeEmptyDialog(): Dialog {
+        dismissAllowingStateLoss()
+        return AlertDialog.Builder(requireContext()).create()
+    }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        if (settingsViewModel.clickedItem == null) {
+            Log.warning("SettingsDialogFragment: clickedItem missing on restore; dismissing")
+            return safeEmptyDialog()
+        }
         return when (type) {
             TYPE_RESET_SETTING -> {
                 dialogBuilder()
@@ -157,7 +154,7 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
             }
 
             SettingsItem.TYPE_SINGLE_CHOICE -> {
-                val item = settingsViewModel.clickedItem as SingleChoiceSetting
+                val item = settingsViewModel.clickedItem as? SingleChoiceSetting ?: return safeEmptyDialog()
                 val value = getSelectionForSingleChoiceValue(item)
 
                 dialogBuilder()
@@ -168,7 +165,7 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
 
             SettingsItem.TYPE_SLIDER -> {
                 sliderBinding = DialogSliderBinding.inflate(layoutInflater)
-                val item = settingsViewModel.clickedItem as SliderSetting
+                val item = settingsViewModel.clickedItem as? SliderSetting ?: return safeEmptyDialog()
 
                 settingsViewModel.setSliderTextValue(item.getSelectedValue().toFloat(), item.units)
                 sliderBinding.slider.apply {
@@ -191,7 +188,7 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
 
             SettingsItem.TYPE_SPINBOX -> {
                 spinboxBinding = DialogSpinboxBinding.inflate(layoutInflater)
-                val item = settingsViewModel.clickedItem as SpinBoxSetting
+                val item = settingsViewModel.clickedItem as? SpinBoxSetting ?: return safeEmptyDialog()
 
                 val currentValue = item.getSelectedValue()
                 spinboxBinding.editValue.setText(currentValue.toString())
@@ -228,6 +225,7 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
 
                 fun attachRepeat(button: View, delta: Int) {
                     val handler = Handler(Looper.getMainLooper())
+                    repeatHandler = handler
                     var runnable: Runnable? = null
                     val initialDelay = 400L
                     val minDelay = 40L
@@ -254,6 +252,7 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
                                     }
                                 }
                                 handler.postDelayed(runnable!!, initialDelay)
+                                repeatRunnable = runnable
                                 true
                             }
 
@@ -295,7 +294,7 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
 
             SettingsItem.TYPE_STRING_INPUT -> {
                 stringInputBinding = DialogEditTextBinding.inflate(layoutInflater)
-                val item = settingsViewModel.clickedItem as StringInputSetting
+                val item = settingsViewModel.clickedItem as? StringInputSetting ?: return safeEmptyDialog()
                 stringInputBinding.editText.setText(item.getSelectedValue())
 
                 val onGenerate = item.onGenerate
@@ -353,7 +352,7 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
             }
 
             SettingsItem.TYPE_STRING_SINGLE_CHOICE -> {
-                val item = settingsViewModel.clickedItem as StringSingleChoiceSetting
+                val item = settingsViewModel.clickedItem as? StringSingleChoiceSetting ?: return safeEmptyDialog()
                 dialogBuilder()
                     .setTitle(item.title)
                     .setSingleChoiceItems(item.choices, item.selectedValueIndex, this)
@@ -361,7 +360,7 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
             }
 
             SettingsItem.TYPE_INT_SINGLE_CHOICE -> {
-                val item = settingsViewModel.clickedItem as IntSingleChoiceSetting
+                val item = settingsViewModel.clickedItem as? IntSingleChoiceSetting ?: return safeEmptyDialog()
                 dialogBuilder()
                     .setTitle(item.title)
                     .setSingleChoiceItems(item.choices, item.selectedValueIndex, this)
@@ -462,6 +461,25 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
             }
         }
         closeDialog()
+    }
+
+    private var repeatHandler: Handler? = null
+    private var repeatRunnable: Runnable? = null
+
+    private fun cleanupRepeatHandlers() {
+        repeatRunnable?.let { repeatHandler?.removeCallbacks(it) }
+        repeatHandler = null
+        repeatRunnable = null
+    }
+
+    override fun onDetach() {
+        super.onDetach()
+        cleanupRepeatHandlers()
+    }
+
+    override fun onCancel(dialog: DialogInterface) {
+        cleanupRepeatHandlers()
+        super.onCancel(dialog)
     }
 
     private fun closeDialog() {

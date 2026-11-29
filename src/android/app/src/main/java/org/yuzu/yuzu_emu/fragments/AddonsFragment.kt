@@ -126,6 +126,11 @@ class AddonsFragment : Fragment() {
         addonViewModel.onAddonsViewStarted(args.game)
     }
 
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+
     override fun onDestroy() {
         if (activity?.isChangingConfigurations != true) {
             addonViewModel.onCloseAddons()

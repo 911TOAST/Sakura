@@ -93,7 +93,7 @@ class MessageDialogFragment : DialogFragment() {
 
         isCancelable = dismissible
 
-        return builder.show()
+        return builder.create()
     }
 
     private fun openLink(link: String) {

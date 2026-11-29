@@ -12,7 +12,6 @@ import android.view.LayoutInflater
 import android.widget.ArrayAdapter
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.activityViewModels
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.databinding.DialogGpuUnswizzleBinding
 import org.yuzu.yuzu_emu.features.settings.model.view.GpuUnswizzleSetting
@@ -30,8 +29,15 @@ class GpuUnswizzleDialogFragment : DialogFragment() {
     }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
+        // Restored after activity recreation without clickedItem: dismiss instead of crashing
+        // on the force-cast below.
+        val restoredItem = settingsViewModel.clickedItem as? GpuUnswizzleSetting
+        if (restoredItem == null) {
+            dismissAllowingStateLoss()
+            return androidx.appcompat.app.AlertDialog.Builder(requireContext()).create()
+        }
         binding = DialogGpuUnswizzleBinding.inflate(LayoutInflater.from(requireContext()))
-        val item = settingsViewModel.clickedItem as GpuUnswizzleSetting
+        val item = restoredItem
 
         // Setup texture size dropdown
         val textureSizeEntries = resources.getStringArray(item.textureSizeChoicesId)

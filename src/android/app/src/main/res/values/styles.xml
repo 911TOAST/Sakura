@@ -185,11 +185,11 @@
     </style>
 
     <style name="SuyuMaterialDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
-        <item name="colorPrimary">?attr/colorPrimary</item>
+
         <item name="colorSurface">?attr/colorSurfaceContainerHigh</item>
-        <item name="colorOnSurface">?attr/colorOnSurface</item>
-        <item name="colorOnSurfaceVariant">?attr/colorOnSurfaceVariant</item>
-        <item name="colorSecondary">?attr/colorSecondary</item>
+
+
+
         <item name="android:textColorPrimary">?attr/colorOnSurface</item>
         <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
         <item name="android:colorBackground">?attr/colorSurfaceContainerHigh</item>
@@ -199,11 +199,11 @@
     </style>
 
     <style name="YuzuMaterialDialog.Sakura" parent="ThemeOverlay.Material3.MaterialAlertDialog">
-        <item name="colorPrimary">?attr/colorPrimary</item>
+
         <item name="colorSurface">?attr/colorSurfaceContainerHigh</item>
-        <item name="colorOnSurface">?attr/colorOnSurface</item>
-        <item name="colorOnSurfaceVariant">?attr/colorOnSurfaceVariant</item>
-        <item name="colorSecondary">?attr/colorSecondary</item>
+
+
+
         <item name="android:textColorPrimary">?attr/colorOnSurface</item>
         <item name="android:textColorSecondary">?attr/colorOnSurfaceVariant</item>
         <item name="android:colorBackground">?attr/colorSurfaceContainerHigh</item>

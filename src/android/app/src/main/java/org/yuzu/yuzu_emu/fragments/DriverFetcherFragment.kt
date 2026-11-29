@@ -15,11 +15,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -151,6 +150,13 @@ class DriverFetcherFragment : Fragment() {
         fetchDrivers()
     }
 
+    override fun onDestroyView() {
+        super.onDestroyView()
+        // Coroutines are tied to viewLifecycleOwner; drop the binding so no late result can
+        // touch a dead view.
+        _binding = null
+    }
+
     private fun fetchDrivers() {
         binding.loadingIndicator.isVisible = true
 
@@ -163,13 +169,15 @@ class DriverFetcherFragment : Fragment() {
             val sortMode = driver.sortMode
             val sort = driver.sort
 
-            CoroutineScope(Dispatchers.Main).launch {
+            // Tie every coroutine to the view lifecycle: the previous CoroutineScope(Dispatchers.Main)
+            // kept running (and touched the adapter / binding) after the view was destroyed.
+            viewLifecycleOwner.lifecycleScope.launch {
                 val request =
                     Request.Builder().url("https://api.github.com/repos/$path/releases").build()
 
-                withContext(Dispatchers.IO) {
-                    var releases: ArrayList<Release>
-                    try {
+                var releases: ArrayList<Release> = ArrayList()
+                try {
+                    withContext(Dispatchers.IO) {
                         client.newCall(request).execute().use { response ->
                             if (!response.isSuccessful) {
                                 throw IOException(response.body.toString())
@@ -178,40 +186,43 @@ class DriverFetcherFragment : Fragment() {
                             val body = response.body?.string() ?: return@withContext
                             releases = Release.fromJsonArray(body, useTagName, sortMode)
                         }
-                    } catch (e: Exception) {
-                        withContext(Dispatchers.Main) {
-                            SakuraDialogs.builder(requireActivity()).setTitle(
-                                getString(R.string.error_during_fetch)
+                    }
+                } catch (e: Exception) {
+                    // Back on the main thread here; guard fragment attachment before showing UI.
+                    if (isAdded && activity != null && _binding != null) {
+                        SakuraDialogs.builder(requireActivity()).setTitle(
+                            getString(R.string.error_during_fetch)
+                        )
+                            .setMessage(
+                                "${getString(R.string.failed_to_fetch)} $name:\n${e.message}"
                             )
-                                .setMessage(
-                                    "${getString(R.string.failed_to_fetch)} $name:\n${e.message}"
-                                )
-                                .setPositiveButton(getString(R.string.ok)) { dialog, _ -> dialog.cancel() }
-                                .show()
-
-                            releases = ArrayList()
-                        }
+                            .setPositiveButton(getString(R.string.ok)) { dialog, _ -> dialog.cancel() }
+                            .show()
                     }
+                }
 
-                    val group = DriverGroup(
-                        name,
-                        releases,
-                        sort
-                    )
+                if (!isAdded || _binding == null) return@launch
 
-                    synchronized(driverGroups) {
-                        driverGroups.add(group)
-                        driverGroups.sortBy {
-                            it.sort
-                        }
+                val group = DriverGroup(
+                    name,
+                    releases,
+                    sort
+                )
+
+                synchronized(driverGroups) {
+                    driverGroups.add(group)
+                    driverGroups.sortBy {
+                        it.sort
                     }
+                }
 
-                    withContext(Dispatchers.Main) {
-                        driverGroupAdapter.updateDriverGroups(driverGroups)
+                // Collect the result on the main thread before touching the adapter.
+                withContext(Dispatchers.Main) {
+                    if (!isAdded || _binding == null) return@withContext
+                    driverGroupAdapter.updateDriverGroups(driverGroups)
 
-                        if (driverGroups.size >= repoList.size) {
-                            binding.loadingIndicator.isVisible = false
-                        }
+                    if (driverGroups.size >= repoList.size) {
+                        binding.loadingIndicator.isVisible = false
                     }
                 }
             }

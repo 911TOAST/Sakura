@@ -61,7 +61,7 @@ class SetupFragment : Fragment() {
 
     private lateinit var pages: MutableList<SetupPage>
 
-    private lateinit var pageButtonCallback: SetupCallback
+    private var pageButtonCallback: SetupCallback? = null
 
     companion object {
         const val KEY_NEXT_VISIBILITY = "NextButtonVisibility"
@@ -291,7 +291,6 @@ class SetupFragment : Fragment() {
 
                 val isLastPage = position == pages.size - 1
 
-                binding.buttonBack.visibility = View.GONE
                 setNavigationButton(binding.buttonNext, visible = !isLastPage)
                 binding.constraintButtons.visibility = if (isLastPage) View.GONE else View.VISIBLE
                 updateSetupProgress(position)
@@ -319,8 +318,8 @@ class SetupFragment : Fragment() {
             }
         } else {
             hasBeenWarned = BooleanArray(pages.size)
+            binding.buttonBack.visibility = View.GONE
         }
-        binding.buttonBack.visibility = View.GONE
         binding.constraintButtons.visibility =
             if (binding.viewPager2.currentItem == pages.lastIndex) View.GONE else View.VISIBLE
 
@@ -348,7 +347,11 @@ class SetupFragment : Fragment() {
     }
 
     private val checkForButtonState: () -> Unit = {
-        val page = pages[binding.viewPager2.currentItem]
+        // After activity recreation the callback may not be re-registered yet, or the view
+        // binding may already be torn down; bail out instead of crashing.
+        val callback = pageButtonCallback ?: return@checkForButtonState
+        val currentBinding = _binding ?: return@checkForButtonState
+        val page = pages[currentBinding.viewPager2.currentItem]
         page.pageButtons?.forEach {
             if (it.buttonState() == ButtonState.BUTTON_ACTION_COMPLETE) {
                 pageButtonCallback.onStepCompleted(
@@ -371,7 +374,8 @@ class SetupFragment : Fragment() {
             }
 
             if (!it &&
-                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) &&
+                !childFragmentManager.isStateSaved
             ) {
                 PermissionDeniedDialogFragment().show(
                     childFragmentManager,
@@ -567,8 +571,11 @@ class SetupFragment : Fragment() {
     }
 
     private fun animatePageEntry(position: Int, movingForward: Boolean) {
+        if (!isAdded || _binding == null) return
         val recycler = binding.viewPager2.getChildAt(0) as? RecyclerView ?: return
+        val context = recycler.context
         recycler.post {
+            if (!isAdded || _binding == null) return@post
             val page = recycler.findViewHolderForAdapterPosition(position)?.itemView ?: return@post
             // Raw M3 shared-axis slide: emphasized easing, token duration.
             page.translationX = if (movingForward) 32f else -32f
@@ -576,8 +583,8 @@ class SetupFragment : Fragment() {
             page.animate()
                 .translationX(0f)
                 .alpha(1f)
-                .setDuration(SuyuMotion.durationMedium2(requireContext()))
-                .setInterpolator(SuyuMotion.emphasized(requireContext()))
+                .setDuration(SuyuMotion.durationMedium2(context))
+                .setInterpolator(SuyuMotion.emphasized(context))
                 .start()
         }
     }

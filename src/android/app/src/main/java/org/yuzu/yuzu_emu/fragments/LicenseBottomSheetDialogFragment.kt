@@ -56,4 +56,8 @@ class LicenseBottomSheetDialogFragment : BottomSheetDialogFragment() {
             return dialog
         }
     }
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
 }

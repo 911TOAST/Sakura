@@ -60,7 +60,7 @@ import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.YuzuApplication
 import org.yuzu.yuzu_emu.updater.APKDownloader
 import org.yuzu.yuzu_emu.updater.APKInstaller
-import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -224,7 +224,9 @@ class MainActivity : SakuraActivity() {
     }
 
     fun downloadAndInstallUpdate(release: NativeLibrary.UpdateResult) {
-        CoroutineScope(Dispatchers.IO).launch {
+        // Scoped to the activity lifecycle: the detached CoroutineScope kept running (and
+        // showing dialogs / toasts) after the activity was destroyed.
+        lifecycleScope.launch(Dispatchers.IO) {
             val packageId = applicationContext.packageName
             // A release with no downloadable assets can't be installed; fall back to the
             // release page like UpdateFragment does.
@@ -289,6 +291,8 @@ class MainActivity : SakuraActivity() {
     private var progressMessage: MaterialTextView? = null
 
     private fun showDownloadProgressDialog() {
+        // The download coroutine can outlive the activity; never touch its window then.
+        if (isFinishing || isDestroyed) return
         val progressView = layoutInflater.inflate(R.layout.dialog_download_progress, null)
         progressBar = progressView.findViewById(R.id.download_progress_bar)
         progressMessage = progressView.findViewById(R.id.download_progress_message)
@@ -307,6 +311,12 @@ class MainActivity : SakuraActivity() {
     }
 
     private fun dismissDownloadProgressDialog() {
+        if (isFinishing || isDestroyed) {
+            progressDialog = null
+            progressBar = null
+            progressMessage = null
+            return
+        }
         progressDialog?.dismiss()
         progressDialog = null
         progressBar = null
@@ -493,8 +503,12 @@ class MainActivity : SakuraActivity() {
             return
         }
 
-        AddGameFolderDialogFragment.newInstance(uriString, calledFromGameFragment)
-            .show(supportFragmentManager, AddGameFolderDialogFragment.TAG)
+        // Showing a dialog after the fragment manager saved its state throws
+        // IllegalStateException (e.g. when processGamesDir runs during a recreation).
+        if (!supportFragmentManager.isStateSaved) {
+            AddGameFolderDialogFragment.newInstance(uriString, calledFromGameFragment)
+                .show(supportFragmentManager, AddGameFolderDialogFragment.TAG)
+        }
     }
 
     fun processExternalContentDir(result: Uri) {

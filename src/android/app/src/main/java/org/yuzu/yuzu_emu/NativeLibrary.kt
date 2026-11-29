@@ -430,23 +430,35 @@ object NativeLibrary {
             return
         }
 
-        val builder = SakuraDialogs.builder(emulationActivity)
-            .setTitle(captionId)
-            .setMessage(
-                Html.fromHtml(
-                    emulationActivity.getString(descriptionId),
-                    Html.FROM_HTML_MODE_LEGACY
-                )
-            )
-            .setPositiveButton(android.R.string.ok) { _: DialogInterface?, _: Int ->
+        // exitEmulationActivity is called from the emulation thread; everything that touches
+        // the UI (including the dialog builder, which reads the activity theme) must run on
+        // the UI thread, and a finishing activity must not be resurrected with a dialog.
+        emulationActivity.runOnUiThread {
+            if (emulationActivity.isFinishing || emulationActivity.isDestroyed) {
+                Log.warning("[NativeLibrary] EmulationActivity finishing, skipping error dialog.")
+                return@runOnUiThread
+            }
+            try {
+                val alert = SakuraDialogs.builder(emulationActivity)
+                    .setTitle(captionId)
+                    .setMessage(
+                        Html.fromHtml(
+                            emulationActivity.getString(descriptionId),
+                            Html.FROM_HTML_MODE_LEGACY
+                        )
+                    )
+                    .setPositiveButton(android.R.string.ok) { _: DialogInterface?, _: Int ->
+                        emulationActivity.finish()
+                    }
+                    .setOnDismissListener { emulationActivity.finish() }
+                    .create()
+                alert.show()
+                alert.findViewById<TextView>(android.R.id.message)?.movementMethod =
+                    LinkMovementMethod.getInstance()
+            } catch (t: Throwable) {
+                Log.error("[NativeLibrary] Failed to show exit dialog: ${t.message}")
                 emulationActivity.finish()
             }
-            .setOnDismissListener { emulationActivity.finish() }
-        emulationActivity.runOnUiThread {
-            val alert = builder.create()
-            alert.show()
-            (alert.findViewById<View>(android.R.id.message) as TextView).movementMethod =
-                LinkMovementMethod.getInstance()
         }
     }
 

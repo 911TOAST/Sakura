@@ -66,7 +66,7 @@ class SetupWarningDialogFragment : DialogFragment() {
             }
         }
 
-        return builder.show()
+        return builder.create()
     }
 
     companion object {

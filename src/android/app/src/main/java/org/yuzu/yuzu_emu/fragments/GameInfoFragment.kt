@@ -216,4 +216,9 @@ class GameInfoFragment : Fragment() {
 
             windowInsets
         }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
 }

@@ -20,7 +20,7 @@ import androidx.navigation.fragment.findNavController
 import androidx.navigation.navGraphViewModels
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.chip.Chip
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import org.yuzu.yuzu_emu.utils.SakuraDialogs
 import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.yuzu.yuzu_emu.R
@@ -49,16 +49,11 @@ class WallpaperSearchFragment : Fragment() {
     /**
      * Material's builder validates the context theme. If the activity is recreated while one of
      * these dialogs survives (theme/night-mode switch), the re-created dialog can lose the
-     * AppCompat theme and crash the app; fall back to an explicit Material 3 theme.
+     * AppCompat theme and crash the app; SakuraDialogs.builder applies the shared fallback
+     * ladder so construction can never throw.
      */
-    private fun themedDialogBuilder(): MaterialAlertDialogBuilder =
-        try {
-            MaterialAlertDialogBuilder(requireContext())
-        } catch (_: IllegalArgumentException) {
-            MaterialAlertDialogBuilder(
-                android.view.ContextThemeWrapper(requireContext(), R.style.Theme_Yuzu_Main)
-            )
-        }
+    private fun themedDialogBuilder(): androidx.appcompat.app.AlertDialog.Builder =
+        SakuraDialogs.builder(requireContext())
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, saved: Bundle?): View {
         _binding = FragmentWallpaperSearchBinding.inflate(inflater, container, false)
