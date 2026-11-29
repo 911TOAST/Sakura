@@ -501,6 +501,11 @@ FN_MAX_LIMIT_LIST
         return features.features.depthBounds;
     }
 
+    /// Returns true if the device is an integrated GPU.
+    bool IsIntegrated() const {
+        return is_integrated;
+    }
+
     /// Returns true when blitting from and to D24S8 images is supported.
     bool IsBlitDepth24Stencil8Supported() const {
         return is_blit_depth24_stencil8_supported;
