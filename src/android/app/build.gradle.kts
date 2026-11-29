@@ -270,6 +270,12 @@ android {
                     cppFlags.add("-fno-semantic-interposition")
                     // Allow Clang to fuse FP multiply+add into single-cycle FMADD/FMLA.
                     cppFlags.add("-ffp-contract=fast")
+                    // Replace Bionic's scudo allocator with mimalloc for the whole native
+                    // library: the emulator's hot paths (IR nodes, scheduler command lambdas,
+                    // small_vector overflows, cache interval sets) allocate/free heavily across
+                    // many threads, and mimalloc's per-thread arenas cut CPU frame time and
+                    // tighten 1% lows relative to scudo.
+                    arguments.add("-DYUZU_ENABLE_MIMALLOC=ON")
                 }
             }
 

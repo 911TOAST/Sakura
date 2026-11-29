@@ -43,6 +43,10 @@ public:
           thread_name{std::move(name)} {
         const auto lambda = [this, func](std::stop_token stop_token) {
             Common::SetCurrentThreadName(thread_name.c_str());
+            // Background workers (shader compilation, ASTC/BCn decode, serialization) must not
+            // compete with the emulated CPU threads for Cortex-A78 thermal budget: run them at
+            // low priority and keep them off the ADPF boost list (they never register with it).
+            Common::SetCurrentThreadPriority(Common::ThreadPriority::Low);
             {
                 [[maybe_unused]] std::conditional_t<with_state, StateType, int> state{func()};
                 while (!stop_token.stop_requested()) {

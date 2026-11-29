@@ -473,7 +473,6 @@ endif()
 
 if (APPLE)
     add_subdirectory(metal-cpp)
-
     # moltenvk
     if (NOT YUZU_USE_BUNDLED_MOLTENVK)
         find_library(MOLTENVK_LIBRARY MoltenVK)
@@ -485,4 +484,18 @@ if (APPLE)
 
         set(MOLTENVK_LIBRARY "${moltenvk_SOURCE_DIR}/MoltenVK/dylib/macOS/libMoltenVK.dylib" CACHE STRING "" FORCE)
     endif()
+endif()
+
+# mimalloc — drop-in allocator override (link-only; opt-in per flavour).
+# When YUZU_ENABLE_MIMALLOC is on, mimalloc-static is built with MI_OVERRIDE and linked into
+# libyuzu-android.so, so its malloc/new definitions replace Bionic's scudo for the whole
+# shared object. The emulator's hot paths allocate/free heavily across many threads and
+# mimalloc's per-thread arenas measurably cut CPU frame time on Android.
+option(YUZU_ENABLE_MIMALLOC "Replace the process allocator with mimalloc" OFF)
+if (YUZU_ENABLE_MIMALLOC)
+    set(MI_OVERRIDE ON CACHE BOOL "" FORCE)
+    set(MI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+    set(MI_BUILD_OBJECT OFF CACHE BOOL "" FORCE)
+    set(MI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    add_subdirectory(mimalloc)
 endif()

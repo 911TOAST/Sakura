@@ -36,6 +36,11 @@ set_property(TARGET yuzu-android PROPERTY IMPORTED_LOCATION ${FFmpeg_LIBRARY_DIR
 
 target_link_libraries(yuzu-android PRIVATE audio_core common core input_common frontend_common video_core)
 target_link_libraries(yuzu-android PRIVATE android camera2ndk EGL glad jnigraphics log)
+# mimalloc allocator override (YUZU_ENABLE_MIMALLOC, OptimizedRelease): the static override
+# library's malloc/new replace Bionic's for the whole shared object.
+if (TARGET mimalloc)
+    target_link_libraries(yuzu-android PRIVATE mimalloc)
+endif()
 if (ARCHITECTURE_arm64)
     target_link_libraries(yuzu-android PRIVATE adrenotools)
 endif()
