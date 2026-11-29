@@ -270,6 +270,16 @@ public:
         const auto driver_id = device.GetDriverID();
         if (driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY || device.IsMali() ||
             driver_id == VK_DRIVER_ID_MESA_TURNIP) {
+            // These drivers do not give usable samples-pass resolve results, but dropping the
+            // queries silently would lose the app's occlusion answers entirely. Write the
+            // approximated z-pass value (1), exactly what the approximate path in
+            // PopUnsyncedQueries does, and mark the values final.
+            for (auto q : pending_sync) {
+                auto* query = GetQuery(q);
+                query->value = 1;
+                query->flags |= VideoCommon::QueryFlagBits::IsFinalValueSynced;
+            }
+            QrySkipAdd(pending_sync.size());
             pending_sync.clear();
             sync_values_stash.clear();
             return;

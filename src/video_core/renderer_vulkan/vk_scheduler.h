@@ -449,6 +449,10 @@ private:
 
     vk::CommandBuffer current_cmdbuf;
     vk::CommandBuffer current_upload_cmdbuf;
+    /// Set on the worker thread whenever work was recorded into current_upload_cmdbuf; the
+    /// submission then includes it, and the flag is cleared when the buffers are re-begun.
+    /// Submitting an empty second command buffer costs queue-driver time on every submit.
+    bool upload_cmdbuf_used = false;
 
     std::unique_ptr<CommandChunk> chunk;
     std::function<void()> on_submit;

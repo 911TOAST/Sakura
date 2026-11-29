@@ -244,6 +244,12 @@ bool Swapchain::AcquireNextImage(bool wait_previous_work) {
         LOG_ERROR(Render_Vulkan, "vkAcquireNextImageKHR returned {}", string_VkResult(result));
         break;
     }
+    // A failed acquire produced no image and no semaphore signal: image_index is not valid and
+    // the semaphore must not be latched or the frame slot advanced, or the next frame would wait
+    // on a semaphore that was never signalled. Return before the pacing/tick/slot updates.
+    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
+        return is_suboptimal || is_outdated;
+    }
 
     // The per-image tick itself is only needed when the caller cannot prove the image is idle. In
     // the zero-copy path the image is only handed back by the presentation engine after the GPU

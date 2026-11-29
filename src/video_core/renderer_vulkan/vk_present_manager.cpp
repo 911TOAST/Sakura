@@ -550,6 +550,9 @@ void PresentManager::RecreateSwapchain(Frame* frame) {
 void PresentManager::RecreateSwapchainDirect(u32 width, u32 height) {
     WaitPresent();
     scheduler.Finish();
+    // Unlike the filter/frame recreation paths, this destroys the swapchain. scheduler.Finish()
+    // only covers renderer submissions, not a vkQueuePresentKHR still in flight on the present
+    // queue, so the device-wide idle stays to keep the swapchain destruction legal.
     device.GetLogical().WaitIdle();
     Common::AdpfReset();
     frames.clear();
