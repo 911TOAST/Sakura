@@ -37,6 +37,9 @@ object SuyuMotion {
     const val STYLE_KINETIC = 1
     const val STYLE_INSTANT = 2
 
+    /** Pending staggered spring entrances per view so a rebind cancels the pending start. */
+    private val pendingEntrances: MutableMap<View, Runnable> = java.util.WeakHashMap()
+
     /** Live springs per view/property so a new gesture cancels the animation it replaces. */
     private val springAnimations:
         MutableMap<View, MutableMap<DynamicAnimation.ViewProperty, SpringAnimation>> =
@@ -373,7 +376,208 @@ object SuyuMotion {
     }
 
     private fun cancelSprings(view: View) {
+        pendingEntrances.remove(view)?.let { view.removeCallbacks(it) }
         springAnimations.remove(view)?.values?.forEach { it.cancel() }
+    }
+
+    // ---- Physics micro-interactions ----
+
+    /**
+     * Spring pulse for small icons: starts slightly small and overshoots past rest with a damped
+     * spring before settling, the tactile "pop" a flagship UI gives buttons that toggle state.
+     */
+    fun pop(view: View, fromScale: Float = 0.82f) {
+        view.animate().cancel()
+        cancelSprings(view)
+        if (!animationsEnabled()) {
+            view.scaleX = 1f
+            view.scaleY = 1f
+            return
+        }
+        view.scaleX = fromScale
+        view.scaleY = fromScale
+        if (isKinetic()) {
+            animateSpring(view, DynamicAnimation.SCALE_X, 1f, SpringForce.STIFFNESS_MEDIUM)
+            animateSpring(view, DynamicAnimation.SCALE_Y, 1f, SpringForce.STIFFNESS_MEDIUM)
+            return
+        }
+        view.animate()
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(durationMedium2(view.context))
+            .setInterpolator(OvershootInterpolator(1.8f))
+            .start()
+    }
+
+    /**
+     * Damped rotational spring: the view kicks to [degrees] and swings back through rest with
+     * real physics. Used for playful acknowledgement (re-tapped items, cleared fields).
+     */
+    fun wobble(view: View, degrees: Float = 6f) {
+        view.animate().cancel()
+        cancelSprings(view)
+        if (!animationsEnabled()) {
+            view.rotation = 0f
+            return
+        }
+        view.rotation = degrees
+        if (isKinetic()) {
+            animateSpring(view, DynamicAnimation.ROTATION, 0f, SpringForce.STIFFNESS_LOW)
+            return
+        }
+        view.animate()
+            .rotation(0f)
+            .setDuration(durationMedium2(view.context))
+            .setInterpolator(OvershootInterpolator(0.6f))
+            .start()
+    }
+
+    /**
+     * Micro feedback for a flipped toggle: a quick pop on the control itself plus a haptic tick,
+     * so a state change is acknowledged beyond the thumb slide. Used by settings switches.
+     */
+    fun toggleFeedback(view: View, haptic: Boolean = true) {
+        performHaptic(view, haptic)
+        pop(view, fromScale = 0.9f)
+    }
+
+    /**
+     * Micro feedback for small icon buttons (clear, copy, refresh): a light wobble instead of a
+     * scale pop, since scaling a small glyph reads as a layout shift.
+     */
+    fun iconTapFeedback(view: View, haptic: Boolean = true) {
+        performHaptic(view, haptic)
+        wobble(view, degrees = 5f)
+    }
+
+    /**
+     * Press feedback with depth: like [installPressFeedback], but the card also tilts toward the
+     * finger (ROTATION_X/ROTATION_Y springs following the touch point) and springs back flat on
+     * release, giving grid cards the physical "pressed slab" feel of flagship launchers.
+     */
+    fun installTiltFeedback(view: View, haptic: Boolean = false, maxTiltDegrees: Float = 3.5f) {
+        view.setOnTouchListener { touched, event ->
+            val canTilt = pressFeedbackEnabled() && !isInstant() && touched.width > 0 &&
+                touched.height > 0
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    performHaptic(touched, haptic)
+                    pressDown(touched)
+                }
+                MotionEvent.ACTION_MOVE -> if (canTilt) {
+                    val tiltY =
+                        (event.x / touched.width * 2f - 1f) * maxTiltDegrees
+                    val tiltX =
+                        -(event.y / touched.height * 2f - 1f) * maxTiltDegrees
+                    animateSpring(
+                        touched,
+                        DynamicAnimation.ROTATION_Y,
+                        tiltY,
+                        SpringForce.STIFFNESS_LOW
+                    )
+                    animateSpring(
+                        touched,
+                        DynamicAnimation.ROTATION_X,
+                        tiltX,
+                        SpringForce.STIFFNESS_LOW
+                    )
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (event.actionMasked == MotionEvent.ACTION_UP &&
+                        soundFeedbackEnabled() && event.x >= 0 &&
+                        event.x < touched.width && event.y >= 0 && event.y < touched.height
+                    ) {
+                        ClickSound.play(touched.context)
+                    }
+                    pressUp(touched)
+                    if (canTilt) {
+                        animateSpring(
+                            touched,
+                            DynamicAnimation.ROTATION_X,
+                            0f,
+                            SpringForce.STIFFNESS_LOW
+                        )
+                        animateSpring(
+                            touched,
+                            DynamicAnimation.ROTATION_Y,
+                            0f,
+                            SpringForce.STIFFNESS_LOW
+                        )
+                    } else {
+                        touched.rotationX = 0f
+                        touched.rotationY = 0f
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    /**
+     * Kinetic raise for floating surfaces (nav pill, snackbars): springs the view up from
+     * [fromTranslationY] while fading in, instead of a fixed curve. Tween mode falls back to the
+     * emphasized decelerate. Callers keep ownership of visibility.
+     */
+    fun springUp(view: View, fromTranslationY: Float, delayMs: Long = 0L) {
+        view.animate().cancel()
+        cancelSprings(view)
+        if (!animationsEnabled() || isInstant()) {
+            view.translationY = 0f
+            view.alpha = 1f
+            return
+        }
+        view.translationY = fromTranslationY
+        view.alpha = 0f
+        val start = Runnable {
+            if (isKinetic()) {
+                animateSpring(view, DynamicAnimation.ALPHA, 1f, SpringForce.STIFFNESS_MEDIUM)
+                animateSpring(
+                    view,
+                    DynamicAnimation.TRANSLATION_Y,
+                    0f,
+                    SpringForce.STIFFNESS_LOW
+                )
+            } else {
+                view.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setDuration(durationMedium4(view.context))
+                    .setInterpolator(emphasizedDecelerate(view.context))
+                    .start()
+            }
+        }
+        if (delayMs > 0L) {
+            pendingEntrances[view] = start
+            view.postDelayed(start, delayMs)
+        } else {
+            start.run()
+        }
+    }
+
+    /**
+     * Search-surface focus micro-motion: the pill grows a touch when it takes focus and springs
+     * back when it loses it, so the state change reads as pressure rather than a recolor.
+     */
+    fun focusExpand(view: View, focused: Boolean) {
+        view.animate().cancel()
+        cancelSprings(view)
+        if (!animationsEnabled()) {
+            view.scaleX = 1f
+            view.scaleY = 1f
+            return
+        }
+        val target = if (focused) 1.015f else 1f
+        if (isKinetic()) {
+            animateSpring(view, DynamicAnimation.SCALE_X, target, SpringForce.STIFFNESS_MEDIUM)
+            animateSpring(view, DynamicAnimation.SCALE_Y, target, SpringForce.STIFFNESS_MEDIUM)
+            return
+        }
+        view.animate()
+            .scaleX(target)
+            .scaleY(target)
+            .setDuration(durationShort4(view.context))
+            .setInterpolator(emphasizedDecelerate(view.context))
+            .start()
     }
 
     /** In-flight height transition per view so a second tap cancels the first instead of fighting it. */

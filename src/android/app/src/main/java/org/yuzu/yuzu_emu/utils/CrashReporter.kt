@@ -149,6 +149,36 @@ object CrashReporter {
         runCatching { reportFile(context).delete() }
     }
 
+    /**
+     * Captures the current app logcat (main + crash buffers) for a live freeze: the emulator is
+     * stuck, not dead, so this runs while the process is alive and gives the user the exact log
+     * instead of a silent black screen. Also persisted to last_freeze.txt so the report survives
+     * the app being killed from the dialog.
+     */
+    fun captureFreezeLog(context: Context, headline: String): String {
+        val log = runCatching {
+            val process = ProcessBuilder("logcat", "-d", "-b", "main,crash", "-t", "300")
+                .redirectErrorStream(true)
+                .start()
+            process.inputStream.bufferedReader().use { it.readText() }
+        }.getOrDefault("<could not read logcat>")
+
+        val report = buildString {
+            appendLine("Suyu freeze report")
+            appendLine(
+                "Time: " + SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+            )
+            appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+            appendLine("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("ABI: ${Build.SUPPORTED_ABIS.joinToString()}")
+            appendLine(headline)
+            appendLine()
+            appendLine(log)
+        }
+        runCatching { File(context.getPublicFilesDir(), "last_freeze.txt").writeText(report) }
+        return report
+    }
+
     private fun reportFile(context: Context): File = File(context.getPublicFilesDir(), FILE_NAME)
 
     private fun markerFile(context: Context): File =

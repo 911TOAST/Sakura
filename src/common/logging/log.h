@@ -27,6 +27,15 @@ constexpr const char* TrimSourcePath(std::string_view source) {
 
 } // namespace Common::Log
 
+// The legacy monolithic logging.h defines the same macros; undefine them so
+// including both headers does not trigger macro-redefinition warnings.
+#undef LOG_TRACE
+#undef LOG_DEBUG
+#undef LOG_INFO
+#undef LOG_WARNING
+#undef LOG_ERROR
+#undef LOG_CRITICAL
+
 #ifdef _DEBUG
 #define LOG_TRACE(log_class, ...)                                                                  \
     Common::Log::FmtLogMessage(Common::Log::Class::log_class, Common::Log::Level::Trace,           \

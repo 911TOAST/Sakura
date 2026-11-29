@@ -65,7 +65,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
     }
 
     private var viewType = 0
-    private var entranceRemaining = 0
 
     fun setViewType(type: Int) {
         viewType = type
@@ -138,40 +137,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 showcaseBinding.cardGameLandscapeShowcase.alpha = 1f
             }
         }
-        // Raw M3 entrance: staggered fade+slide when the library first lays out.
-        if (entranceRemaining > 0) {
-            entranceRemaining--
-            val itemView = holder.itemView
-            itemView.animate().cancel()
-            itemView.alpha = 0f
-            itemView.translationY =
-                itemView.resources.getDimensionPixelSize(R.dimen.spacing_large).toFloat()
-            itemView.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(position.coerceAtMost(16) * 24L)
-                .setDuration(SuyuMotion.durationMedium2(itemView.context))
-                .setInterpolator(SuyuMotion.emphasizedDecelerate(itemView.context))
-                .start()
-        }
-    }
-
-    /**
-     * Queue staggered M3 entrances for the next binds (used on first library load
-     * and whenever the view mode changes).
-     */
-    fun playEntranceAnimation(tileCount: Int = 24) {
-        if (!SuyuMotion.entrancesEnabled()) {
-            entranceRemaining = 0
-            return
-        }
-        // Cap to roughly two screens so later scroll binds never re-animate.
-        entranceRemaining = tileCount.coerceAtMost(24)
-    }
-
-    /** Drops the pending entrance budget, called once a layout pass has consumed it. */
-    fun clearEntranceAnimation() {
-        entranceRemaining = 0
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): GameViewHolder {
@@ -271,7 +236,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             UiLayout.current(gridBinding.root.context).applyToCard(gridBinding.cardGameGrid)
             gridBinding.cardGameGrid.setOnClickListener { onClick(model) }
             gridBinding.cardGameGrid.setOnLongClickListener { onLongClick(model) }
-            SuyuMotion.installPressFeedback(gridBinding.cardGameGrid)
+            SuyuMotion.installTiltFeedback(gridBinding.cardGameGrid)
 
             // Reset layout params to XML defaults
             gridBinding.root.layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
@@ -292,7 +257,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 .applyToCard(gridCompactBinding.cardGameGridCompact)
             gridCompactBinding.cardGameGridCompact.setOnClickListener { onClick(model) }
             gridCompactBinding.cardGameGridCompact.setOnLongClickListener { onLongClick(model) }
-            SuyuMotion.installPressFeedback(gridCompactBinding.cardGameGridCompact)
+            SuyuMotion.installTiltFeedback(gridCompactBinding.cardGameGridCompact)
 
             // Reset layout params to XML defaults (same as normal grid)
             gridCompactBinding.root.layoutParams.width = ViewGroup.LayoutParams.MATCH_PARENT
@@ -313,7 +278,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             UiLayout.current(cinemaBinding.root.context).applyToCard(cinemaBinding.cardGameCinema)
             cinemaBinding.cardGameCinema.setOnClickListener { onClick(model) }
             cinemaBinding.cardGameCinema.setOnLongClickListener { onLongClick(model) }
-            SuyuMotion.installPressFeedback(cinemaBinding.cardGameCinema)
+            SuyuMotion.installTiltFeedback(cinemaBinding.cardGameCinema)
         }
 
         private fun bindLandscapeShowcaseView(model: Game) {
@@ -330,7 +295,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 .applyToCard(showcaseBinding.cardGameLandscapeShowcase)
             showcaseBinding.cardGameLandscapeShowcase.setOnClickListener { onClick(model) }
             showcaseBinding.cardGameLandscapeShowcase.setOnLongClickListener { onLongClick(model) }
-            SuyuMotion.installPressFeedback(showcaseBinding.cardGameLandscapeShowcase)
+            SuyuMotion.installTiltFeedback(showcaseBinding.cardGameLandscapeShowcase)
         }
 
         private fun bindCarouselView(model: Game) {
@@ -346,7 +311,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 .applyToCard(carouselBinding.cardGameCarousel)
             carouselBinding.cardGameCarousel.setOnClickListener { onClick(model) }
             carouselBinding.cardGameCarousel.setOnLongClickListener { onLongClick(model) }
-            SuyuMotion.installPressFeedback(carouselBinding.cardGameCarousel)
+            SuyuMotion.installTiltFeedback(carouselBinding.cardGameCarousel)
 
             carouselBinding.imageGameScreen.contentDescription =
                 binding.root.context.getString(R.string.game_image_desc, model.title)

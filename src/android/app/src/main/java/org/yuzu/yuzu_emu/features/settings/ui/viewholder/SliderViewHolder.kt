@@ -9,6 +9,7 @@ import org.yuzu.yuzu_emu.databinding.ListItemSettingBinding
 import org.yuzu.yuzu_emu.features.settings.model.view.SettingsItem
 import org.yuzu.yuzu_emu.features.settings.model.view.SliderSetting
 import org.yuzu.yuzu_emu.features.settings.ui.SettingsAdapter
+import org.yuzu.yuzu_emu.utils.SuyuMotion
 import org.yuzu.yuzu_emu.utils.ViewUtils.setVisible
 
 class SliderViewHolder(val binding: ListItemSettingBinding, adapter: SettingsAdapter) :
@@ -29,6 +30,7 @@ class SliderViewHolder(val binding: ListItemSettingBinding, adapter: SettingsAda
 
         binding.buttonClear.setVisible(setting.clearable)
         binding.buttonClear.setOnClickListener {
+            SuyuMotion.iconTapFeedback(it)
             adapter.onClearClick(setting, bindingAdapterPosition)
         }
 

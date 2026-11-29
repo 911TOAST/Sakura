@@ -2281,4 +2281,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="vulkan_layers_none">No Vulkan layers are available from this app or the GPU driver.</string>
     <string name="vulkan_layers_help">Layers come from the GPU driver. Debug builds additionally bundle the Khronos validation layer. Select a layer here, then restart the game.</string>
 
+    <!-- Freeze watchdog -->
+    <string name="freeze_title">Game not responding</string>
+    <string name="freeze_subtitle">Waiting for the game to recover…</string>
+    <string name="freeze_collecting">Collecting log…</string>
+    <string name="freeze_recovered">Game recovered</string>
+    <string name="freeze_keep_waiting">Keep waiting</string>
+    <string name="freeze_copy_log">Copy log</string>
+    <string name="freeze_stop_game">Stop game</string>
+    <string name="freeze_dialog_message">The game stopped responding. The log below shows what the emulator was doing when it froze.</string>
+    <string name="freeze_log_copied">Log copied</string>
+
 </resources>

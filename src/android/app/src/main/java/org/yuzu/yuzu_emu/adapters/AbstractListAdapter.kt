@@ -18,14 +18,8 @@ abstract class AbstractListAdapter<Model : Any, Holder : AbstractViewHolder<Mode
      *  touch handling (sliders, switches) override this to false. */
     protected open val usesPressFeedback: Boolean = true
 
-    /** Staggered entrance per row. Paged lists that animate their own swipes turn this off. */
-    protected open val usesItemReveal: Boolean = true
-
     override fun onBindViewHolder(holder: Holder, position: Int) {
         holder.bind(currentList[position])
-        if (usesItemReveal) {
-            holder.revealOnce(position)
-        }
         if (usesPressFeedback) {
             holder.applyPressFeedback()
         }

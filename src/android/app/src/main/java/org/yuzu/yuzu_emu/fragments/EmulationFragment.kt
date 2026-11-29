@@ -12,6 +12,8 @@ import android.annotation.SuppressLint
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.IntentFilter
@@ -41,6 +43,9 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.ScrollView
+import android.graphics.Typeface
+import androidx.core.view.isVisible
 import org.yuzu.yuzu_emu.features.dashboard.PerfDashboardActivity
 import org.yuzu.yuzu_emu.features.dashboard.showAutoTuneSheet
 import org.yuzu.yuzu_emu.features.dashboard.showTweaksSheet
@@ -97,8 +102,10 @@ import org.yuzu.yuzu_emu.model.EmulationViewModel
 import org.yuzu.yuzu_emu.model.Game
 import org.yuzu.yuzu_emu.overlay.model.OverlayControl
 import org.yuzu.yuzu_emu.overlay.model.OverlayLayout
+import org.yuzu.yuzu_emu.utils.CrashReporter
 import org.yuzu.yuzu_emu.utils.DirectoryInitialization
 import org.yuzu.yuzu_emu.utils.FileUtil
+import org.yuzu.yuzu_emu.utils.FreezeWatchdog
 import org.yuzu.yuzu_emu.utils.GameHelper
 import org.yuzu.yuzu_emu.utils.GameIconUtils
 import org.yuzu.yuzu_emu.utils.GpuDriverHelper
@@ -169,6 +176,9 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private val loadingTipHandler = Handler(Looper.getMainLooper())
     private var isAmiiboPickerOpen = false
     private var amiiboLoadJob: Job? = null
+
+    private var freezeWatchdog: FreezeWatchdog? = null
+    private var freezeDialogShown = false
 
     private var wasInputOverlayAutoHidden = false
     private var overlayTouchActive = false
@@ -705,6 +715,132 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         _binding?.loadingTip?.animate()?.cancel()
     }
 
+    // ---- Freeze watchdog ----
+
+    /**
+     * Watches the emulation for a hang. A detected freeze shows an M3 expressive loading card
+     * ("Game not responding") and surfaces the emulator's log in a dialog, so a hung game never
+     * ends as a silent black screen the user can only kill. If the game recovers on its own the
+     * card springs away again.
+     */
+    private fun startFreezeWatchdog() {
+        if (freezeWatchdog != null) {
+            return
+        }
+        val watchdog = FreezeWatchdog(
+            onFreeze = {
+                handler.post { onGameFrozen() }
+            },
+            onRecover = {
+                handler.post { onGameRecovered() }
+            }
+        )
+        freezeWatchdog = watchdog
+        watchdog.start(lifecycleScope)
+    }
+
+    private fun stopFreezeWatchdog() {
+        freezeWatchdog?.stop()
+        freezeWatchdog = null
+        freezeDialogShown = false
+        _binding?.let { binding ->
+            if (binding.freezeOverlay.isVisible) {
+                SuyuMotion.springOut(binding.freezeOverlay)
+            }
+        }
+    }
+
+    /** Freeze detected: show the expressive loading card, collect the log, then present it. */
+    private fun onGameFrozen() {
+        val b = _binding ?: return
+        Log.warning("[EmulationFragment] Freeze watchdog: game stopped producing frames")
+        SuyuMotion.springIn(b.freezeOverlay)
+        b.freezeSubtitle.setText(R.string.freeze_collecting)
+
+        lifecycleScope.launch(Dispatchers.Default) {
+            val report = CrashReporter.captureFreezeLog(
+                requireContext().applicationContext,
+                "Freeze detected by watchdog; watchdog status: ${freezeWatchdog?.lastStatus}"
+            )
+            withContext(Dispatchers.Main) {
+                freezeDialogShown = true
+                showFreezeLogDialog(report)
+            }
+        }
+    }
+
+    /** The game started producing frames again: hide the card and re-arm quietly. */
+    private fun onGameRecovered() {
+        val b = _binding ?: return
+        Log.info("[EmulationFragment] Freeze watchdog: game recovered")
+        freezeDialogShown = false
+        if (b.freezeOverlay.isVisible) {
+            b.freezeSubtitle.setText(R.string.freeze_recovered)
+            b.freezeOverlay.postDelayed({
+                val bind = _binding ?: return@postDelayed
+                if (bind.freezeOverlay.isVisible) {
+                    SuyuMotion.springOut(bind.freezeOverlay)
+                }
+            }, 900L)
+        }
+    }
+
+    private fun showFreezeLogDialog(report: String) {
+        if (!isAdded || _binding == null) {
+            return
+        }
+        val context = requireContext()
+        val scroll = ScrollView(context).apply {
+            clipToPadding = true
+            setPadding(0, 0, 0, 0)
+            addView(
+                TextView(context).apply {
+                    text = report
+                    textSize = 11f
+                    typeface = Typeface.MONOSPACE
+                    setPadding(48, 24, 48, 24)
+                    setTextIsSelectable(true)
+                }
+            )
+        }
+
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.freeze_title)
+            .setMessage(R.string.freeze_dialog_message)
+            .setView(scroll)
+            .setPositiveButton(R.string.freeze_keep_waiting) { dialog, _ ->
+                // Card stays up; the watchdog dismisses it if the game recovers.
+                dialog.dismiss()
+            }
+            .setNeutralButton(R.string.freeze_copy_log) { dialog, _ ->
+                val clipboard =
+                    context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(
+                    ClipData.newPlainText("Sakura freeze log", report)
+                )
+                Toast.makeText(context, R.string.freeze_log_copied, Toast.LENGTH_SHORT).show()
+                // Reopen the log so stopping or waiting stays one tap away.
+                _binding?.root?.post { if (freezeDialogShown) showFreezeLogDialog(report) }
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.freeze_stop_game) { dialog, _ ->
+                dialog.dismiss()
+                stopFrozenGame()
+            }
+            .setOnDismissListener {
+                // Closing by any other path keeps the choice available on the card.
+            }
+            .show()
+    }
+
+    /** Clean stop requested from the freeze dialog, mirroring the in-game menu's stop. */
+    private fun stopFrozenGame() {
+        stopFreezeWatchdog()
+        lifecycleScope.launch {
+            emulationState.stop()
+        }
+    }
+
     private fun setupOverlayGamelessEditMode() {
         binding.surfaceInputOverlay.post {
             binding.surfaceInputOverlay.refreshControls(gameless = true)
@@ -1075,6 +1211,10 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 stopLoadingTips()
                 SuyuMotion.springOut(binding.loadingIndicator)
 
+                // Watch for the game hanging: a freeze shows the expressive loading card and the
+                // log instead of a silent black screen or a crash.
+                startFreezeWatchdog()
+
                 emulationState.updateSurface()
 
                 updateShowStatsOverlay()
@@ -1098,10 +1238,13 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
                 val socPosition = IntSetting.SOC_OVERLAY_POSITION.getInt()
                 updateSocPosition(socPosition)
+            } else {
+                stopFreezeWatchdog()
             }
         }
         emulationViewModel.isEmulationStopping.collect(viewLifecycleOwner) {
             if (it) {
+                stopFreezeWatchdog()
                 binding.loadingText.setText(R.string.shutting_down)
                 binding.loadingIndicator.visibility = View.VISIBLE
                 SuyuMotion.springIn(binding.loadingIndicator)
@@ -1678,6 +1821,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     override fun onDestroyView() {
         super.onDestroyView()
         stopLoadingTips()
+        stopFreezeWatchdog()
         amiiboLoadJob?.cancel()
         amiiboLoadJob = null
         perfStatsRunnable?.let { perfStatsUpdateHandler.removeCallbacks(it) }

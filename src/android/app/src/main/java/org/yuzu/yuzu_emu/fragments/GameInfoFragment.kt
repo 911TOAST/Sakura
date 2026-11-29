@@ -100,6 +100,7 @@ class GameInfoFragment : Fragment() {
             }
 
             buttonCopy.setOnClickListener {
+                SuyuMotion.iconTapFeedback(it)
                 val details = """
                     ${args.game.title}
                     ${getString(R.string.path)} - $pathString

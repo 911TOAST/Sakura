@@ -233,6 +233,80 @@
 
         </FrameLayout>
 
+        <!-- Freeze overlay: shown when the watchdog detects the game stopped producing frames.
+             Same expressive grouped-card language as the boot card, with a live wavy loader. -->
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/freeze_overlay"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:clickable="false"
+            android:focusable="false"
+            android:visibility="gone"
+            app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+            app:cardCornerRadius="32dp"
+            app:cardElevation="0dp"
+            app:rippleColor="@android:color/transparent"
+            app:strokeWidth="0dp">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:minWidth="264dp"
+                android:orientation="vertical"
+                android:paddingHorizontal="24dp"
+                android:paddingVertical="28dp">
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/freeze_title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/google_sans_semibold"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:letterSpacing="-0.01"
+                    android:maxLines="1"
+                    android:maxWidth="248dp"
+                    android:text="@string/freeze_title"
+                    android:textAlignment="center"
+                    android:textColor="?attr/colorOnSurface"
+                    android:textSize="20sp" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/freeze_subtitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="@font/google_sans_medium"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:letterSpacing="0.02"
+                    android:maxLines="1"
+                    android:maxWidth="248dp"
+                    android:text="@string/freeze_subtitle"
+                    android:textAlignment="center"
+                    android:textColor="?attr/colorPrimary"
+                    android:textSize="13sp" />
+
+                <org.yuzu.yuzu_emu.views.WavyProgressIndicator
+                    android:id="@+id/freeze_progress_indicator"
+                    android:layout_width="208dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="18dp"
+                    android:contentDescription="@string/freeze_title"
+                    app:wavyIndeterminate="true"
+                    app:wavyIndicatorColor="?attr/colorPrimary"
+                    app:wavyTrackColor="?attr/colorSurfaceContainerHighest"
+                    app:wavyTrackThickness="8dp"
+                    app:wavyWaveAmplitude="4dp"
+                    app:wavyWaveLength="34dp" />
+
+            </LinearLayout>
+
+        </com.google.android.material.card.MaterialCardView>
+
         <!-- Blurred snapshot of the game, shown behind the translucent drawers -->
         <ImageView
             android:id="@+id/frosted_backdrop"

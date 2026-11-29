@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -78,6 +79,10 @@ class GamesFragment : Fragment() {
     // The fuzzy search (Jaccard/Jaro-Winkler over the whole library) is too heavy to run on
     // every keystroke; text changes are debounced through this job.
     private var searchDebounceJob: Job? = null
+
+    // Bubble morph state: the search bar rests as a small round bubble and springs open on tap.
+    private var searchExpanded = false
+    private var searchMorphAnimator: Animator? = null
 
     // Looping brand decorators for this screen, cancelled in onDestroyView.
     private val brandAnimators = mutableListOf<Animator>()
@@ -296,6 +301,7 @@ class GamesFragment : Fragment() {
         updateLibraryCount()
 
         binding.addDirectory.setOnClickListener {
+            SuyuMotion.pop(binding.addDirectory, fromScale = 0.88f)
             chooseGamesDirectory()
         }
 
@@ -375,17 +381,12 @@ class GamesFragment : Fragment() {
 
     /** Brings the pill back up once the library is visible again. */
     private fun raisePill() {
-        val navBar = binding.navBar
-        navBar.animate().cancel()
-        navBar.translationY = pillDropDistance()
-        navBar.alpha = 0f
-        navBar.animate()
-            .translationY(0f)
-            .alpha(1f)
-            .setStartDelay(80L)
-            .setDuration(SuyuMotion.durationMedium4(requireContext()))
-            .setInterpolator(SuyuMotion.emphasizedDecelerate(requireContext()))
-            .start()
+        // Kinetic mode lifts the pill on a translation spring; tween keeps the emphasized curve.
+        SuyuMotion.springUp(
+            binding.navBar,
+            fromTranslationY = pillDropDistance(),
+            delayMs = 80L
+        )
     }
 
     private fun animateScreenEntrance() {
@@ -546,10 +547,6 @@ class GamesFragment : Fragment() {
                 removeDuration = SuyuMotion.durationShort4(context)
             }
 
-            // Replay the staggered M3 entrance whenever the user rebinds with another view mode.
-            if (savedViewType != GameAdapter.VIEW_TYPE_CAROUSEL) {
-                gameAdapter.playEntranceAnimation()
-            }
         }
     }
 
@@ -635,6 +632,8 @@ class GamesFragment : Fragment() {
             if (binding.clearButton.visibility != View.INVISIBLE) return
             binding.clearButton.visibility = View.VISIBLE
             binding.clearButton.alpha = 0f
+            // The icon pops in with a spring overshoot instead of just fading up.
+            SuyuMotion.pop(binding.clearButton, fromScale = 0.7f)
             binding.clearButton.animate()
                 .alpha(1f)
                 .setDuration(SuyuMotion.durationShort4(requireContext()))
@@ -670,12 +669,26 @@ class GamesFragment : Fragment() {
         }
 
         binding.clearButton.setOnClickListener {
+            SuyuMotion.pop(binding.clearButton, fromScale = 0.86f)
             binding.searchText.setText("")
         }
         binding.searchBackground.setOnClickListener { focusSearch() }
+        // The pill springs open from its bubble when it takes focus, and folds back into the
+        // bubble once focus is gone and the field is empty.
+        binding.searchText.setOnFocusChangeListener { _, hasFocus ->
+            SuyuMotion.focusExpand(binding.searchBackground, hasFocus)
+            if (!hasFocus && binding.searchText.text.isEmpty()) {
+                setSearchExpanded(false)
+            }
+        }
+
+        // Resting state: an empty field starts as the small bubble; a restored search text
+        // (e.g. after rotation) comes back expanded.
+        setSearchExpanded(binding.searchText.text.isNotEmpty(), animated = false)
 
         // Setup view button
         binding.viewButton.setOnClickListener {
+            SuyuMotion.pop(binding.viewButton)
             showViewMenu(it)
         }
 
@@ -895,18 +908,8 @@ class GamesFragment : Fragment() {
     }
 
     private fun submitFilteredGames(games: List<Game>) {
-        // Raw M3 entrance: staggered fade+slide tiles on the first library load.
-        if (!hasAnimatedEntrance && games.isNotEmpty()) {
-            hasAnimatedEntrance = true
-            if (getCurrentViewType() != GameAdapter.VIEW_TYPE_CAROUSEL) {
-                gameAdapter.playEntranceAnimation(games.size)
-            }
-        }
         val adapter = (binding.gridGames as? RecyclerView)?.adapter as? GameAdapter
-        // Clear the entrance budget only once the async diff commits, not synchronously:
-        // clearEntranceAnimation() ran before any onBindViewHolder, so the staggered
-        // first-load entrance never played.
-        adapter?.submitList(games) { adapter.clearEntranceAnimation() }
+        adapter?.submitList(games)
         gamesViewModel.setFilteredGames(games)
         displayedGameCount = games.size
         updateEmptyState()
@@ -984,11 +987,146 @@ class GamesFragment : Fragment() {
 
     private inner class ScoredGame(val score: Double, val item: Game)
 
+    /**
+     * M3 expressive bubble morph: the search bar rests as a small round bubble holding only the
+     * search glyph, then stretches open into the full pill when tapped (and back when focus is
+     * lost with an empty field). The card's real width morphs on the emphasized curve while the
+     * text row and the bubble glyph cross-fade, so the pill reads as one shape flowing between
+     * two states rather than two views swapping.
+     */
+    private fun setSearchExpanded(expanded: Boolean, animated: Boolean = true) {
+        if (searchExpanded == expanded || _binding == null) return
+        searchExpanded = expanded
+
+        val card = binding.searchBackground
+        val container = binding.searchContainer
+        val bubbleIcon = binding.searchBubbleIcon
+        val fullWidth = binding.frameSearch.width
+        val bubbleWidth = resources.getDimensionPixelSize(R.dimen.m3_search_height)
+        searchMorphAnimator?.cancel()
+        searchMorphAnimator = null
+        card.animate().cancel()
+        container.animate().cancel()
+        bubbleIcon.animate().cancel()
+
+        // Snap path: first layout, instant motion style, or a frame not measured yet.
+        if (!animated || !SuyuMotion.animationsEnabled() || fullWidth <= bubbleWidth) {
+            card.layoutParams = card.layoutParams.also {
+                it.width = if (expanded) ViewGroup.LayoutParams.MATCH_PARENT else bubbleWidth
+            }
+            container.isVisible = expanded
+            container.alpha = 1f
+            bubbleIcon.isVisible = !expanded
+            bubbleIcon.alpha = 1f
+            return
+        }
+
+        card.layoutParams = card.layoutParams.also {
+            it.width = if (expanded) bubbleWidth else fullWidth
+        }
+        if (expanded) {
+            container.isVisible = true
+            container.alpha = 0f
+            bubbleIcon.isVisible = true
+        } else {
+            bubbleIcon.isVisible = true
+            bubbleIcon.alpha = 0f
+        }
+
+        val from = if (expanded) bubbleWidth else fullWidth
+        val to = if (expanded) fullWidth else bubbleWidth
+        val morph = ValueAnimator.ofInt(from, to).apply {
+            duration = SuyuMotion.durationMedium2(card.context)
+            interpolator = if (expanded) {
+                SuyuMotion.emphasizedDecelerate(card.context)
+            } else {
+                SuyuMotion.emphasizedAccelerate(card.context)
+            }
+            addUpdateListener { animation ->
+                if (_binding == null) {
+                    animation.cancel()
+                    return@addUpdateListener
+                }
+                card.layoutParams.width = animation.animatedValue as Int
+                card.requestLayout()
+            }
+            addListener(object : Animator.AnimatorListener {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+
+                override fun onAnimationEnd(animation: Animator) {
+                    searchMorphAnimator = null
+                    if (cancelled || _binding == null || searchExpanded != expanded) return
+                    if (expanded) {
+                        card.layoutParams = card.layoutParams.also {
+                            it.width = ViewGroup.LayoutParams.MATCH_PARENT
+                        }
+                        container.alpha = 1f
+                        bubbleIcon.isVisible = false
+                    } else {
+                        container.isVisible = false
+                        bubbleIcon.alpha = 1f
+                        // The glyph pops back into the bubble with a spring overshoot.
+                        SuyuMotion.pop(bubbleIcon, fromScale = 0.6f)
+                    }
+                }
+
+                override fun onAnimationStart(animation: Animator) = Unit
+                override fun onAnimationRepeat(animation: Animator) = Unit
+            })
+        }
+        searchMorphAnimator = morph
+
+        // Cross-fade runs in parallel with the width morph on the emphasized curves.
+        bubbleIcon.animate()
+            .alpha(if (expanded) 0f else 1f)
+            .setDuration(SuyuMotion.durationShort4(card.context))
+            .setInterpolator(
+                if (expanded) {
+                    SuyuMotion.emphasizedAccelerate(card.context)
+                } else {
+                    SuyuMotion.emphasizedDecelerate(card.context)
+                }
+            )
+            .start()
+        container.animate()
+            .alpha(if (expanded) 1f else 0f)
+            .setStartDelay(if (expanded) 60L else 0L)
+            .setDuration(SuyuMotion.durationShort4(card.context))
+            .setInterpolator(
+                if (expanded) {
+                    SuyuMotion.emphasizedDecelerate(card.context)
+                } else {
+                    SuyuMotion.emphasizedAccelerate(card.context)
+                }
+            )
+            .start()
+
+        SuyuMotion.performHaptic(card)
+        morph.start()
+    }
+
+    /** Opens the bubble into the full search pill and raises the keyboard. */
     private fun focusSearch() {
-        binding.searchText.requestFocus()
+        setSearchExpanded(true)
+        binding.searchText.post {
+            if (_binding == null || !isAdded) return@post
+            binding.searchText.requestFocus()
+            val imm = requireActivity()
+                .getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
+            imm?.showSoftInput(binding.searchText, InputMethodManager.SHOW_IMPLICIT)
+        }
+    }
+
+    /** Drops focus and the keyboard, then lets the pill fold back into its bubble. */
+    private fun collapseSearch() {
+        binding.searchText.clearFocus()
         val imm = requireActivity()
             .getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
-        imm?.showSoftInput(binding.searchText, InputMethodManager.SHOW_IMPLICIT)
+        imm?.hideSoftInputFromWindow(binding.searchText.windowToken, 0)
+        setSearchExpanded(false)
     }
 
     override fun onDestroyView() {
@@ -1002,7 +1140,11 @@ class GamesFragment : Fragment() {
             BrandAnimation.stopShimmer(it.brandWordmarkText)
             it.clearButton.animate().cancel()
             it.emptyState.animate().cancel()
+            searchMorphAnimator?.cancel()
+            searchMorphAnimator = null
         }
+        // The next binding starts from the XML resting state (bubble), not the stale flag.
+        searchExpanded = false
         _binding = null
     }
 

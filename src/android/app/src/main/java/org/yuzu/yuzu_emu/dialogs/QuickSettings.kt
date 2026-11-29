@@ -141,7 +141,7 @@ class QuickSettings(val emulationFragment: EmulationFragment) {
         switchView.isChecked = setting.getBoolean()
 
         switchView.setOnCheckedChangeListener { _, isChecked ->
-            SuyuMotion.performHaptic(switchView)
+            SuyuMotion.toggleFeedback(switchView)
             setting.setBoolean(isChecked)
             saveSettings()
         }
