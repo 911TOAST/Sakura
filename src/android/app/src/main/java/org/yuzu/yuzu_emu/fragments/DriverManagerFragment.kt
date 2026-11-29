@@ -5,6 +5,7 @@ package org.yuzu.yuzu_emu.fragments
 
 import org.yuzu.yuzu_emu.utils.SakuraDialogs
 
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
