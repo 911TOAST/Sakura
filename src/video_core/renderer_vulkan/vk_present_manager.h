@@ -35,9 +35,9 @@ struct Frame {
     vk::CommandBuffer cmdbuf;
     vk::Semaphore render_ready;
     vk::Fence present_done;
-    /// Lemon FG (ported): storage view of the frame image used as the FG chain input.
+    /// Frame generation: storage view of the frame image used as the FG chain input.
     vk::ImageView storage_view;
-    /// Lemon FG (ported): index of this frame in PresentManager::frames.
+    /// Index of this frame in PresentManager::frames.
     u32 index{};
     /// The frame is a swapchain image handed out by GetRenderFrame(). No intermediate image,
     /// no copy and no free queue are involved; Present() hands the image straight to the WSI.
@@ -63,6 +63,12 @@ public:
 
     /// Returns the last used presentation frame
     Frame* GetRenderFrame();
+
+    /// Frames in flight available besides the one currently being composed; used by the LSFG
+    /// pacer to decide how many generated frames to insert per real frame.
+    [[nodiscard]] size_t MaxExtraFrames() const {
+        return image_count - 1;
+    }
 
     /// Pushes a frame for presentation
     void Present(Frame* frame);

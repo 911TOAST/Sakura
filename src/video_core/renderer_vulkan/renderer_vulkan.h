@@ -131,7 +131,7 @@ private:
     MemoryAllocator memory_allocator;
     StateTracker state_tracker;
     Scheduler scheduler;
-    /// Lemon FG (ported from Lemon-Project): drives LemonFgChain from Composite.
+    /// LSFG frame generation (ported from Eden / lsfg-vk): drives LsfgChain from Composite.
     FrameGen frame_gen;
     Swapchain swapchain;
     PresentManager present_manager;

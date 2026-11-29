@@ -729,8 +729,10 @@
     <string name="precompile_shaders_running">Marked all cached shaders for building. Launch the game to run the compile on the loading screen.</string>
     <string name="mali_afrc">Mali AFRC compression (experimental)</string>
     <string name="mali_afrc_description">Asks Mali for the strongest fixed-rate compression (2:1, 4 bits per component) on eligible render targets. The Mali profile already applies the lighter 4:3 rate on its own; this switch selects 2:1. It cuts render-target memory traffic but can slightly change image quality. Unsupported images use the normal path.</string>
-    <string name="frame_gen">Lemon FG</string>
-    <string name="frame_gen_description">Inserts interpolated frames between real ones using Lemon FG, ported from Lemon-Project (Ghael-V). A frame is generated between each pair of real frames via motion search at a quarter of the resolution; HUD-like content stays in place. May be unstable on some GPUs or drivers; disable if something looks wrong.</string>
+    <string name="frame_gen">LSFG frame generation</string>
+    <string name="frame_gen_description">Inserts generated frames between real ones using Lossless Scaling Frame Generation (LSFG), ported from Eden / lsfg-vk. Requires the Lossless.dll from your own Lossless Scaling installation to be placed as &lt;suyu data folder&gt;/lossless/Lossless.dll on the device. May be unstable on some GPUs or drivers; disable if something looks wrong.</string>
+    <string name="frame_gen_multiplier">Frame generation multiplier</string>
+    <string name="frame_gen_multiplier_description">How many times the presented frame rate is multiplied: 2x inserts one generated frame per real frame, 4x inserts three. Higher multipliers need more GPU headroom.</string>
     <string name="frame_gen_warning_title">Experimental feature</string>
     <string name="frame_gen_warning">Frame generation is experimental and may cause crashes, graphical glitches, instability, or reduced performance on some devices and graphics drivers.</string>
     <string name="frame_gen_enable_anyway">Enable anyway</string>

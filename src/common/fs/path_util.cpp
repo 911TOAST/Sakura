@@ -157,6 +157,7 @@ public:
         GenerateEdenPath(SuyuPath::KeysDir, eden_path / KEYS_DIR);
         GenerateEdenPath(SuyuPath::LoadDir, eden_path / LOAD_DIR);
         GenerateEdenPath(SuyuPath::LogDir, eden_path / LOG_DIR);
+        GenerateEdenPath(SuyuPath::LosslessDir, eden_path / LOSSLESS_DIR);
         GenerateEdenPath(SuyuPath::NANDDir, eden_path / NAND_DIR);
         GenerateEdenPath(SuyuPath::PlayTimeDir, eden_path / PLAY_TIME_DIR);
         GenerateEdenPath(SuyuPath::SaveDir, eden_path / NAND_DIR);

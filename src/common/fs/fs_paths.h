@@ -38,3 +38,6 @@
 
 // yuzu-specific files
 #define LOG_FILE "suyu_log.txt"
+#define LOSSLESS_DIR "lossless"
+#define LOSSLESS_DLL_FILE "Lossless.dll"
+#define LOSSLESS_CACHE_FILE "lsfg_spirv.cache"

@@ -43,7 +43,7 @@ vk::DescriptorPool CreateWrappedDescriptorPool(const Device& device, size_t max_
 vk::DescriptorSetLayout CreateWrappedDescriptorSetLayout(
     const Device& device, std::initializer_list<VkDescriptorType> types);
 
-/// Port of Lemon-Project's CreateWrappedDescriptorSetLayout(span, stages).
+/// Descriptor set layout helper shared by the frame-generation compute passes.
 vk::DescriptorSetLayout CreateWrappedDescriptorSetLayout(const Device& device,
                                                          std::span<const VkDescriptorType> types,
                                                          VkShaderStageFlags stages);

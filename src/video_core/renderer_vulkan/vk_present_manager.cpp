@@ -11,7 +11,8 @@
 #include "common/settings_enums.h"
 #include "common/thread.h"
 #include "core/frontend/emu_window.h"
-#include "video_core/renderer_vulkan/present/lemon_fg.h"
+#include "video_core/renderer_vulkan/present/lsfg_common.h"
+#include "video_core/renderer_vulkan/present/lsfg_chain.h"
 #include "video_core/renderer_vulkan/vk_present_manager.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
@@ -151,7 +152,7 @@ PresentManager::PresentManager(const vk::Instance& instance_,
       use_direct_present{device_.IsMali() && device_.IsMalikanMode() &&
                          (swapchain.GetImageViewFormat() == swapchain.GetImageFormat() ||
                           device_.IsKhrSwapchainMutableFormatEnabled()) &&
-                         // Lemon FG analyses the composed frame through a copy into its chain
+                         // Frame generation analyses the composed frame through a copy into its chain
                          // images; that uses the copy path, not the direct presentation.
                          !Settings::values.frame_gen.GetValue()},
       // Malikan always presents asynchronously. Waiting for the worker on every frame serialises
@@ -318,7 +319,7 @@ Frame* PresentManager::RecreateFrame(Frame* frame, u32 width, u32 height,
                                      VkFormat image_view_format, VkRenderPass rd) {
     auto& dld = device.GetLogical();
     const bool frame_gen_supported = Settings::values.frame_gen.GetValue() &&
-                                     LemonFgChain::IsSupported(device, swapchain.GetImageFormat());
+                                     LsfgChain::IsSupported(device, swapchain.GetImageFormat());
 
     frame->width = width;
     frame->height = height;
@@ -434,7 +435,7 @@ Frame* PresentManager::RecreateFrame(Frame* frame, u32 width, u32 height,
         .layers = 1,
     });
 
-    // Lemon FG (ported): storage view of the composed frame, the chain input.
+    // LSFG (ported): storage view of the composed frame, the chain input.
     if (frame_gen_supported) {
         frame->storage_view = dld.CreateImageView({
             .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -584,6 +585,15 @@ void PresentManager::SetImageCount() {
     // Mali drivers will give us 6.
     // Direct present has one frame per swapchain image no copy command buffers, so the scheduler
     // image cap does not apply.
+    if (!use_direct_present && Settings::values.frame_gen.GetValue()) {
+        // Frame generation presents its generated frames out of the same frame pool, so the pool
+        // must cover (generations + 1) per composite, duplicated for the queued-ahead composites.
+        const size_t generations = Settings::FrameGenMaxGenerations();
+        const size_t queued_composites = Settings::values.frame_gen_queue_target.GetValue() + 1;
+        image_count = std::clamp<size_t>((generations + 1) * queued_composites,
+                                         swapchain.GetImageCount(), 7);
+        return;
+    }
     image_count = use_direct_present ? swapchain.GetImageCount()
                                      : std::min<size_t>(swapchain.GetImageCount(), 7);
 }

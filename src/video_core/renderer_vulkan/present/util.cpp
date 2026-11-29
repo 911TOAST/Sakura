@@ -346,7 +346,7 @@ vk::DescriptorSetLayout CreateWrappedDescriptorSetLayout(
     });
 }
 
-// Port of Lemon-Project's CreateWrappedDescriptorSetLayout(span, stages).
+// Descriptor set layout helper shared by the frame-generation compute passes.
 vk::DescriptorSetLayout CreateWrappedDescriptorSetLayout(const Device& device,
                                                           std::span<const VkDescriptorType> types,
                                                           VkShaderStageFlags stages) {

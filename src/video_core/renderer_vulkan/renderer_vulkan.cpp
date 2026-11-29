@@ -58,6 +58,23 @@ constexpr VkExtent3D CaptureImageExtent{
 
 constexpr VkFormat CaptureFormat = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
 
+// Guest-side render extent of the first framebuffer layer; the LSFG pacer uses it to derive an
+// automatic optical-flow resolution from the render-to-present ratio.
+[[nodiscard]] VkExtent2D GuestExtent(std::span<const Tegra::FramebufferConfig> framebuffers) {
+    if (framebuffers.empty()) {
+        return VkExtent2D{};
+    }
+
+    const auto& framebuffer = framebuffers.front();
+    if (framebuffer.crop_rect.IsEmpty()) {
+        return VkExtent2D{.width = framebuffer.width, .height = framebuffer.height};
+    }
+    return VkExtent2D{
+        .width = static_cast<u32>(framebuffer.crop_rect.GetWidth()),
+        .height = static_cast<u32>(framebuffer.crop_rect.GetHeight()),
+    };
+}
+
 std::string GetReadableVersion(u32 version) {
     return fmt::format("{}.{}.{}", VK_VERSION_MAJOR(version), VK_VERSION_MINOR(version),
                        VK_VERSION_PATCH(version));
@@ -255,9 +272,11 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     // PRESENT_SRC_KHR transition. The fallback path returns VK_NULL_HANDLE and is unaffected.
     scheduler.Flush(*frame->render_ready, present_manager.GetPresentWaitSemaphore());
 
-    // Lemon FG (ported from Lemon-Project): analyse the composed frame, then present the
-    // interpolated frames between it and the next real one.
-    frame_gen.Process(device, frame, swapchain.GetImageFormat());
+    // LSFG frame generation (ported from Eden / lsfg-vk): analyse the composed frame, then
+    // present the generated frames between it and the next real one.
+    void(frame_gen.WantedGenerations(present_manager.MaxExtraFrames()));
+
+    frame_gen.Process(device, frame, swapchain.GetImageFormat(), GuestExtent(framebuffers));
     const size_t generated_frames = frame_gen.GeneratedFrameCount();
     for (size_t generation = 0; generation < generated_frames; ++generation) {
         Frame* generated = present_manager.GetRenderFrame();

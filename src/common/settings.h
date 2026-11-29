@@ -797,12 +797,73 @@ struct Values {
     // capability checks keep unsupported drivers on the normal image path.
     SwitchableSetting<bool> mali_afrc{linkage, false, "mali_afrc", Category::RendererAdvanced};
 
-    // Lemon FG (ported from Lemon-Project): insert generated frames between real ones.
+    // LSFG frame generation (ported from Eden / lsfg-vk): insert generated frames between real
+    // ones. Requires a user-supplied Lossless.dll in the "lossless" data directory.
     SwitchableSetting<bool> frame_gen{linkage, false, "frame_gen", Category::RendererAdvanced};
 
-    // 2x to 4x generated frames per real frame (Lemon FG); clamped in FrameGen.
-    SwitchableSetting<u32> frame_gen_multiplier{linkage, 2, "frame_gen_multiplier",
-                                               Category::RendererAdvanced};
+    // 2x to 4x generated frames per real frame; clamped by Settings::FrameGenMultiplier().
+    SwitchableSetting<u32, true> frame_gen_multiplier{linkage,
+                                                      2,
+                                                      2,
+                                                      4,
+                                                      "frame_gen_multiplier",
+                                                      Category::RendererAdvanced,
+                                                      Specialization::Countable,
+                                                      true,
+                                                      false,
+                                                      &frame_gen};
+
+    // Target output frame rate in FPS; 0 means "follow the multiplier". Only used when the
+    // generated-frame count is decided dynamically by the pacer.
+    SwitchableSetting<u32, true> frame_gen_target_rate{linkage,
+                                                       0,
+                                                       0,
+                                                       240,
+                                                       "frame_gen_target_rate",
+                                                       Category::RendererAdvanced,
+                                                       Specialization::Countable,
+                                                       true,
+                                                       true,
+                                                       &frame_gen};
+
+    // Scale of the optical-flow resolution relative to the presented frame. Auto derives it from
+    // the render-to-present ratio; otherwise the manual percentage below is used.
+    SwitchableSetting<bool> frame_gen_flow_scale_auto{linkage,
+                                                      true,
+                                                      "frame_gen_flow_scale_auto",
+                                                      Category::RendererAdvanced,
+                                                      Specialization::Default,
+                                                      true,
+                                                      false,
+                                                      &frame_gen};
+
+    SwitchableSetting<u32, true> frame_gen_flow_scale{linkage,
+                                                      75,
+                                                      25,
+                                                      100,
+                                                      "frame_gen_flow_scale",
+                                                      Category::RendererAdvanced,
+                                                      Specialization::Countable |
+                                                          Specialization::Percentage,
+                                                      true,
+                                                      true,
+                                                      &frame_gen};
+
+    // Extra composited frames queued ahead of the display to absorb pacing jitter.
+    SwitchableSetting<u32, true> frame_gen_queue_target{linkage,
+                                                        0,
+                                                        0,
+                                                        2,
+                                                        "frame_gen_queue_target",
+                                                        Category::RendererAdvanced,
+                                                        Specialization::Countable,
+                                                        true,
+                                                        false,
+                                                        &frame_gen};
+
+    // Dumps the LSFG flow/intermediate images to the lossless/debug directory for diagnosis.
+    SwitchableSetting<bool> frame_gen_dump_flow{linkage, false, "frame_gen_dump_flow",
+                                                Category::RendererAdvanced};
 
     // Vulkan instance layers requested by name, separated by ':' or ','. Android only discovers
     // layers bundled in the application's native library directory or provided by the GPU driver.
@@ -1371,6 +1432,14 @@ void LogSettings();
 
 void TranslateResolutionInfo(ResolutionSetup setup, ResolutionScalingInfo& info);
 void UpdateRescalingInfo();
+
+// LSFG frame generation helpers (ported from Eden).
+constexpr u32 MIN_FRAME_GEN_MULTIPLIER = 2;
+constexpr u32 MAX_FRAME_GEN_MULTIPLIER = 4;
+
+[[nodiscard]] u32 FrameGenMultiplier();
+[[nodiscard]] size_t FrameGenGenerations();
+[[nodiscard]] size_t FrameGenMaxGenerations();
 
 // Restore the global state of all applicable settings in the Values struct
 void RestoreGlobalState(bool is_powered_on);

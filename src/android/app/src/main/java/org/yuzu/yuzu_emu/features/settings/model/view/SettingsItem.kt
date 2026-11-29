@@ -1110,6 +1110,16 @@ abstract class SettingsItem(
                 )
             )
             put(
+                SliderSetting(
+                    IntSetting.FRAME_GEN_MULTIPLIER,
+                    titleId = R.string.frame_gen_multiplier,
+                    descriptionId = R.string.frame_gen_multiplier_description,
+                    min = 2,
+                    max = 4,
+                    units = "x"
+                )
+            )
+            put(
                 SwitchSetting(
                     BooleanSetting.NATIVE_GPU_MODE,
                     titleId = R.string.native_gpu_mode,
