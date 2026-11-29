@@ -1486,8 +1486,6 @@
     <string name="ui_haptic_feedback_description">Vibrate briefly when cards, rows, and tiles are pressed.</string>
     <string name="ui_sound_feedback">UI click sounds</string>
     <string name="ui_sound_feedback_description">Play the device\'s standard click sound when tapping interface cards and rows. Uses Android system sound settings.</string>
-    <string name="ui_entrance_animation">List entrance animation</string>
-    <string name="ui_entrance_animation_description">Rise and fade list rows the first time they scroll into view.</string>
     <string name="ui_transition_animation">Screen transitions</string>
     <string name="ui_transition_animation_description">Animate the window when launching a game or switching screens.</string>
     <string name="ui_launch_spring">Springy game launch</string>

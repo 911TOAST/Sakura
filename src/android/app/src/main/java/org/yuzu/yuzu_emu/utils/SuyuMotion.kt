@@ -68,9 +68,7 @@ object SuyuMotion {
         BooleanSetting.UI_SOUND_FEEDBACK.getBoolean()
     }.getOrDefault(false)
 
-    fun entrancesEnabled(): Boolean = animationsEnabled() && runCatching {
-        BooleanSetting.UI_ENTRANCE_ANIMATION.getBoolean()
-    }.getOrDefault(true)
+    fun entrancesEnabled(): Boolean = animationsEnabled()
 
     fun transitionsEnabled(): Boolean = animationsEnabled() && runCatching {
         BooleanSetting.UI_TRANSITION_ANIMATION.getBoolean()

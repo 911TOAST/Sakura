@@ -1259,7 +1259,6 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.UI_PRESS_FEEDBACK.key)
             add(BooleanSetting.UI_HAPTIC_FEEDBACK.key)
             add(BooleanSetting.UI_SOUND_FEEDBACK.key)
-            add(BooleanSetting.UI_ENTRANCE_ANIMATION.key)
             add(BooleanSetting.UI_TRANSITION_ANIMATION.key)
 
             add(HeaderSetting(R.string.interface_look))

@@ -1307,13 +1307,6 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
-                    BooleanSetting.UI_ENTRANCE_ANIMATION,
-                    titleId = R.string.ui_entrance_animation,
-                    descriptionId = R.string.ui_entrance_animation_description,
-                )
-            )
-            put(
-                SwitchSetting(
                     BooleanSetting.UI_TRANSITION_ANIMATION,
                     titleId = R.string.ui_transition_animation,
                     descriptionId = R.string.ui_transition_animation_description,
