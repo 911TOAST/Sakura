@@ -170,7 +170,6 @@
             android:id="@+id/search_background"
             android:layout_width="match_parent"
             android:layout_height="@dimen/m3_search_height"
-            android:layout_gravity="center"
             android:clickable="true"
             android:focusable="true"
             app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
@@ -236,16 +235,6 @@
                     android:src="@drawable/ic_m3_close"
                     app:tint="?attr/colorOnSurfaceVariant" />
             </FrameLayout>
-
-            <!-- Bubble-state glyph: the only content while the bar rests as a small circle. -->
-            <ImageView
-                android:id="@+id/search_bubble_icon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:layout_gravity="center"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_m3_search"
-                app:tint="?attr/colorOnSurfaceVariant" />
         </com.google.android.material.card.MaterialCardView>
     </FrameLayout>
 

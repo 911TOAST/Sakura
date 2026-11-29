@@ -79,10 +79,6 @@ class GamesFragment : Fragment() {
     // every keystroke; text changes are debounced through this job.
     private var searchDebounceJob: Job? = null
 
-    // Bubble morph state: the search bar rests as a small round bubble and springs open on tap.
-    private var searchExpanded = false
-    private var searchMorphAnimator: Animator? = null
-
     // Looping brand decorators for this screen, cancelled in onDestroyView.
     private val brandAnimators = mutableListOf<Animator>()
 
@@ -672,18 +668,10 @@ class GamesFragment : Fragment() {
             binding.searchText.setText("")
         }
         binding.searchBackground.setOnClickListener { focusSearch() }
-        // The pill springs open from its bubble when it takes focus, and folds back into the
-        // bubble once focus is gone and the field is empty.
+        // The search pill breathes when it takes focus and settles when it lets it go.
         binding.searchText.setOnFocusChangeListener { _, hasFocus ->
             SuyuMotion.focusExpand(binding.searchBackground, hasFocus)
-            if (!hasFocus && binding.searchText.text.isEmpty()) {
-                setSearchExpanded(false)
-            }
         }
-
-        // Resting state: an empty field starts as the small bubble; a restored search text
-        // (e.g. after rotation) comes back expanded.
-        setSearchExpanded(binding.searchText.text.isNotEmpty(), animated = false)
 
         // Setup view button
         binding.viewButton.setOnClickListener {
@@ -986,146 +974,11 @@ class GamesFragment : Fragment() {
 
     private inner class ScoredGame(val score: Double, val item: Game)
 
-    /**
-     * M3 expressive bubble morph: the search bar rests as a small round bubble holding only the
-     * search glyph, then stretches open into the full pill when tapped (and back when focus is
-     * lost with an empty field). The card's real width morphs on the emphasized curve while the
-     * text row and the bubble glyph cross-fade, so the pill reads as one shape flowing between
-     * two states rather than two views swapping.
-     */
-    private fun setSearchExpanded(expanded: Boolean, animated: Boolean = true) {
-        if (searchExpanded == expanded || _binding == null) return
-        searchExpanded = expanded
-
-        val card = binding.searchBackground
-        val container = binding.searchContainer
-        val bubbleIcon = binding.searchBubbleIcon ?: return
-        val fullWidth = binding.frameSearch.width
-        val bubbleWidth = resources.getDimensionPixelSize(R.dimen.m3_search_height)
-        searchMorphAnimator?.cancel()
-        searchMorphAnimator = null
-        card.animate().cancel()
-        container.animate().cancel()
-        bubbleIcon.animate().cancel()
-
-        // Snap path: first layout, instant motion style, or a frame not measured yet.
-        if (!animated || !SuyuMotion.animationsEnabled() || fullWidth <= bubbleWidth) {
-            card.layoutParams = card.layoutParams.also {
-                it.width = if (expanded) ViewGroup.LayoutParams.MATCH_PARENT else bubbleWidth
-            }
-            container.isVisible = expanded
-            container.alpha = 1f
-            bubbleIcon.isVisible = !expanded
-            bubbleIcon.alpha = 1f
-            return
-        }
-
-        card.layoutParams = card.layoutParams.also {
-            it.width = if (expanded) bubbleWidth else fullWidth
-        }
-        if (expanded) {
-            container.isVisible = true
-            container.alpha = 0f
-            bubbleIcon.isVisible = true
-        } else {
-            bubbleIcon.isVisible = true
-            bubbleIcon.alpha = 0f
-        }
-
-        val from = if (expanded) bubbleWidth else fullWidth
-        val to = if (expanded) fullWidth else bubbleWidth
-        val morph = ValueAnimator.ofInt(from, to).apply {
-            duration = SuyuMotion.durationMedium2(card.context)
-            interpolator = if (expanded) {
-                SuyuMotion.emphasizedDecelerate(card.context)
-            } else {
-                SuyuMotion.emphasizedAccelerate(card.context)
-            }
-            addUpdateListener { animation ->
-                if (_binding == null) {
-                    animation.cancel()
-                    return@addUpdateListener
-                }
-                card.layoutParams.width = animation.animatedValue as Int
-                card.requestLayout()
-            }
-            addListener(object : Animator.AnimatorListener {
-                private var cancelled = false
-                override fun onAnimationCancel(animation: Animator) {
-                    cancelled = true
-                }
-
-                override fun onAnimationEnd(animation: Animator) {
-                    searchMorphAnimator = null
-                    if (cancelled || _binding == null || searchExpanded != expanded) return
-                    if (expanded) {
-                        card.layoutParams = card.layoutParams.also {
-                            it.width = ViewGroup.LayoutParams.MATCH_PARENT
-                        }
-                        container.alpha = 1f
-                        bubbleIcon.isVisible = false
-                    } else {
-                        container.isVisible = false
-                        bubbleIcon.alpha = 1f
-                        // The glyph pops back into the bubble with a spring overshoot.
-                        SuyuMotion.pop(bubbleIcon, fromScale = 0.6f)
-                    }
-                }
-
-                override fun onAnimationStart(animation: Animator) = Unit
-                override fun onAnimationRepeat(animation: Animator) = Unit
-            })
-        }
-        searchMorphAnimator = morph
-
-        // Cross-fade runs in parallel with the width morph on the emphasized curves.
-        bubbleIcon.animate()
-            .alpha(if (expanded) 0f else 1f)
-            .setDuration(SuyuMotion.durationShort4(card.context))
-            .setInterpolator(
-                if (expanded) {
-                    SuyuMotion.emphasizedAccelerate(card.context)
-                } else {
-                    SuyuMotion.emphasizedDecelerate(card.context)
-                }
-            )
-            .start()
-        container.animate()
-            .alpha(if (expanded) 1f else 0f)
-            .setStartDelay(if (expanded) 60L else 0L)
-            .setDuration(SuyuMotion.durationShort4(card.context))
-            .setInterpolator(
-                if (expanded) {
-                    SuyuMotion.emphasizedDecelerate(card.context)
-                } else {
-                    SuyuMotion.emphasizedAccelerate(card.context)
-                }
-            )
-            .start()
-
-        SuyuMotion.performHaptic(card)
-        morph.start()
-    }
-
-    /** Opens the bubble into the full search pill and raises the keyboard. */
     private fun focusSearch() {
-        setSearchExpanded(true)
-        binding.searchText.post {
-            if (_binding == null || !isAdded) return@post
-            binding.searchText.requestFocus()
-            val imm = requireActivity()
-                .getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
-            imm?.showSoftInput(binding.searchText, InputMethodManager.SHOW_IMPLICIT)
-        }
-    }
-
-    /** Drops focus and the keyboard, then lets the pill fold back into its bubble. */
-    private fun collapseSearch() {
-        binding.searchText.clearFocus()
+        binding.searchText.requestFocus()
         val imm = requireActivity()
             .getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager?
-        imm?.hideSoftInputFromWindow(binding.searchText.windowToken, 0)
-        setSearchExpanded(false)
+        imm?.showSoftInput(binding.searchText, InputMethodManager.SHOW_IMPLICIT)
     }
 
     override fun onDestroyView() {
@@ -1139,11 +992,7 @@ class GamesFragment : Fragment() {
             BrandAnimation.stopShimmer(it.brandWordmarkText)
             it.clearButton.animate().cancel()
             it.emptyState.animate().cancel()
-            searchMorphAnimator?.cancel()
-            searchMorphAnimator = null
         }
-        // The next binding starts from the XML resting state (bubble), not the stale flag.
-        searchExpanded = false
         _binding = null
     }
 
