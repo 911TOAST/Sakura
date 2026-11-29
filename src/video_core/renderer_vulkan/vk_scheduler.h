@@ -14,6 +14,7 @@
 #include <memory>
 #include <span>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <queue>
 #include <vector>
@@ -23,6 +24,7 @@
 #include "common/polyfill_thread.h"
 #include "common/settings.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
+#include "video_core/renderer_vulkan/vk_tileflow_stats.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace VideoCommon {
@@ -39,6 +41,19 @@ class GraphicsPipeline;
 class StateTracker;
 
 struct QueryCacheParams;
+
+/// One guest draw in the form the draw-burst fast path stores it: the bare vkCmdDraw(Indexed)
+/// arguments. A burst groups consecutive draws that resolved to the identical command-stream
+/// state (pipeline, descriptor sets, dynamic state — identical because they were steady-state
+/// draws, see RasterizerVulkan::PrepareDraw), so only these parameters differ between them.
+struct BurstDrawParams {
+    bool indexed;
+    u32 num_vertices;
+    u32 num_instances;
+    u32 first_index;
+    u32 base_vertex;
+    u32 base_instance;
+};
 
 /// The scheduler abstracts command buffer and fence management with an interface that's able to do
 /// OpenGL-like operations on Vulkan command buffers.
@@ -87,9 +102,12 @@ public:
 
     /// Requests to begin the variant of the framebuffer's render pass whose attachments are
     /// defined at pass begin instead of loaded. Returns false when no such pass was begun, in which
-    /// case the caller has to clear explicitly as usual.
+    /// case the caller has to clear explicitly as usual. \p forced_variant (e.g. the result of
+    /// Framebuffer::RenderPassClearAspect) selects a partial-clear variant; VK_NULL_HANDLE keeps
+    /// the legacy all-clear variant.
     bool RequestRenderpassClear(const Framebuffer* framebuffer,
-                                std::span<const VkClearValue> clear_values);
+                                std::span<const VkClearValue> clear_values,
+                                VkRenderPass forced_variant = VK_NULL_HANDLE);
 
     /// Bumped every time a render pass begins or ends, or the command stream's bound state is
     /// dropped. A renderer that caches command-stream state (bound pipeline, descriptor sets) uses
@@ -99,8 +117,14 @@ public:
     }
 
     /// Requests the current execution context to be able to execute operations only allowed outside
-    /// of a renderpass.
-    void RequestOutsideRenderPassOperationContext();
+    /// of a renderpass. \\p reason records why the pass had to be closed, for the tile-flow
+    /// counters (vk_tileflow_stats.h); pass a classified TileFlowBreak from sites you know.
+    void RequestOutsideRenderPassOperationContext(
+        TileFlowBreak reason = TileFlowBreak::Other);
+
+    /// Diagnostic counters for the tile-flow work. Collection is unconditional; behaviour never
+    /// depends on these values.
+    TileFlowStats stats;
 
     /// Returns true when a render pass is currently active in the scheduler state.
     bool IsRenderPassActive() const {
@@ -112,6 +136,19 @@ public:
 
     /// Update the rescaling state. Returns true if the state has to be updated.
     bool UpdateRescaling(bool is_rescaling);
+
+    /// Returns true when the rescaling push-constant words must be (re-)pushed. Deduplicates the
+    /// per-draw push of the rescaling word block for the common repeated-draw case: when the same
+    /// pipeline stays bound (so the push-constant layout family is unchanged) and the words are
+    /// identical to what this command buffer already has, the push is skipped. The cache is
+    /// dropped by InvalidateState because push constants are per-command-buffer state.
+    bool UpdateRescalingWords(std::span<const u32, 6> words, bool same_pipeline_bound);
+
+    /// Returns true when the descriptor payload for \p pipeline is byte-identical to the one
+    /// already bound in the current command buffer, allowing the caller to skip descriptor
+    /// allocation, template update, and bind/push. Dropped by InvalidateState().
+    bool CanSkipDescriptorBind(const GraphicsPipeline* pipeline, const void* data,
+                               size_t byte_size);
 
     /// Invalidates current command buffer state except for render passes
     void InvalidateState();
@@ -128,14 +165,30 @@ public:
 
     /// Send work to a separate thread.
     template <typename T>
-        requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer>
+        requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer> ||
+                 std::is_invocable_v<T, vk::CommandBuffer>
     void RecordWithUploadBuffer(T&& command) {
+        // Any other command in the stream breaks the burst: flush the pending draws first so
+        // they keep their recorded position, then record the new command.
+        FlushDrawBurst();
         if (chunk->Record(command)) {
             return;
         }
         DispatchWork();
         (void)chunk->Record(command);
     }
+
+    /// Adds a draw to the open draw burst (draw-burst fast path). The draw is not recorded
+    /// immediately: it joins the packet of consecutive steady-state draws and is emitted as one
+    /// recorded command when something else enters the command stream or the chunk is handed to
+    /// the worker. Every other Record call, and every submission, goes through a flush of this
+    /// packet first, so command-stream order is exactly what an unbatched recording would have
+    /// produced; the saved work is the per-draw command-object allocation and recording call.
+    /// Must be called on the render thread with a render pass open.
+    void RecordDraw(const BurstDrawParams& draw);
+
+    /// Records the open draw burst into the current chunk now. No-op when nothing is pending.
+    void FlushDrawBurst();
 
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer>
@@ -151,10 +204,9 @@ public:
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer>
     void Record(T&& c) {
-        this->RecordWithUploadBuffer(
-            [command = std::move(c)](vk::CommandBuffer cmdbuf, vk::CommandBuffer) {
-                command(cmdbuf);
-            });
+        // The command is stored directly when its signature is (cmdbuf); only upload-buffer
+        // commands need the two-argument form. Either way TypedCommand invokes what it holds.
+        this->RecordWithUploadBuffer(std::forward<T>(c));
     }
 
     /// Returns the current command buffer tick.
@@ -238,8 +290,14 @@ private:
         TypedCommand& operator=(TypedCommand&&) = delete;
 
         void Execute(vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) const override {
-
-            command(cmdbuf, upload_cmdbuf);
+            // Commands that only need the main command buffer skip the upload-buffer wrap the
+            // scheduler used to add around them. This saves a second nested command object
+            // (~16+ bytes and one extra indirection per recorded command) on the 32 KiB chunk.
+            if constexpr (std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer>) {
+                command(cmdbuf, upload_cmdbuf);
+            } else {
+                command(cmdbuf);
+            }
         }
 
     private:
@@ -348,13 +406,36 @@ private:
     /// final store-op variant. This lets the store op depend on the pass's actual next use instead
     /// of being baked at begin. Atomic because a pass can span command chunks: the worker may
     /// execute the begin (reading the initial storing variant) while the render thread finalizes
-    /// the slot, and reading the storing variant early is always safe.
-    std::shared_ptr<std::atomic<VkRenderPass>> current_pass_slot;
+    /// the slot, and reading the storing variant early is always safe. Owned via shared_ptr so a
+    /// deferred recording lambda that captured the slot keeps it alive after the pass ends.
+    std::shared_ptr<std::atomic<VkRenderPass>> current_pass_slot{};
 
     u64 render_pass_serial = 0;
 
+    /// Rescaling push-constant dedup (see UpdateRescalingWords). Only touched on the render thread.
+    std::array<u32, 6> last_rescaling_words{};
+    bool rescaling_words_defined = false;
+
+    /// Descriptor bind/update dedup (see CanSkipDescriptorBind). Only touched on the render thread.
+    /// Keyed on the render pass serial: present filters and blits rebind the graphics bind point
+    /// after ending a pass (bumping the serial), so a serial mismatch forces a real rebind.
+    static constexpr size_t MAX_DEDUP_DESCRIPTOR_BYTES = 256 * 24;
+    const GraphicsPipeline* last_descriptor_pipeline = nullptr;
+    size_t last_descriptor_bytes = 0;
+    u64 last_descriptor_serial = 0;
+    std::array<u8, MAX_DEDUP_DESCRIPTOR_BYTES> last_descriptor_data{};
+
     std::queue<std::unique_ptr<CommandChunk>> work_queue;
     std::vector<std::unique_ptr<CommandChunk>> chunk_reserve;
+
+    /// Draw-burst fast path packet (see RecordDraw). Render thread only; empty whenever nothing
+    /// is pending. A packet never survives a chunk handover (DispatchWork flushes it) or another
+    /// recorded command (RecordWithUploadBuffer flushes it), so its draws always execute exactly
+    /// in the order the guest issued them.
+    std::vector<BurstDrawParams> draw_burst;
+    /// vkCmdDrawIndexed (true) or vkCmdDraw (false) for the open packet. Splitting by command form
+    /// keeps the executed packet loop branch-free per draw.
+    bool draw_burst_indexed = false;
     // Written and consumed only on the scheduler worker thread. These let Mali use
     // resource-scoped barriers instead of flushing unrelated memory after each submit.
     static constexpr size_t MAX_TRACKED_UPLOAD_BUFFERS = 8;

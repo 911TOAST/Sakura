@@ -31,6 +31,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.navigation.NavOptions
 import org.yuzu.yuzu_emu.fragments.EmulationFragment
+import org.yuzu.yuzu_emu.utils.CrashReporter
 import org.yuzu.yuzu_emu.utils.CustomSettingsHandler
 import android.util.Rational
 import android.view.InputDevice
@@ -42,6 +43,8 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import org.yuzu.yuzu_emu.ui.theme.SakuraActivity
+
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -69,13 +72,15 @@ import org.yuzu.yuzu_emu.utils.NativeConfig
 import org.yuzu.yuzu_emu.utils.NfcReader
 import org.yuzu.yuzu_emu.utils.ParamPackage
 import org.yuzu.yuzu_emu.utils.SuyuMotion
-import org.yuzu.yuzu_emu.utils.ThemeHelper
 import java.text.NumberFormat
 import kotlin.math.roundToInt
 import org.yuzu.yuzu_emu.utils.ForegroundService
 import androidx.core.os.BundleCompat
 
-class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager.InputDeviceListener {
+class EmulationActivity : SakuraActivity(),
+    SensorEventListener, InputManager.InputDeviceListener {
+    /** A running game must never be torn down to recolour chrome. */
+    override val recreateOnThemeChange = false
     private lateinit var binding: ActivityEmulationBinding
 
     var isActivityRecreated = false
@@ -127,13 +132,8 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
         mainHandler.postDelayed(romSwapStopTimeoutRunnable, ROM_SWAP_STOP_TIMEOUT_MS)
     }
 
-    override fun attachBaseContext(base: Context) {
-        super.attachBaseContext(YuzuApplication.applyLanguage(base))
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.gameLaunched = true
-        ThemeHelper.setTheme(this)
 
         super.onCreate(savedInstanceState)
 
@@ -142,6 +142,10 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
             processPlaytimeGameKey == playtimeGameKey
 
         NativeConfig.reloadGlobalConfig()
+
+        // If the process dies during emulation (native crash in the core), the marker lets the
+        // next launch capture the logcat tail as the crash report.
+        CrashReporter.markEmulationStart(this)
 
         InputHandler.updateControllerData()
         val players = NativeConfig.getInputSettings(true)
@@ -175,6 +179,11 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
 
         // Launch is a fade-through: the game surface grows out of the library and the library
         // recedes behind it, instead of the window appearing in a single frame.
+        // With the optional springy launch the window cross-fade is bare and the emulation
+        // content itself settles in with a real spring (bounce follows the motion setting).
+        if (savedInstanceState == null && SuyuMotion.launchSpringEnabled()) {
+            binding.root.post { SuyuMotion.springIn(binding.root, fromScale = 0.9f) }
+        }
         SuyuMotion.applyEnterTransition(this)
 
         val launchIntent = Intent(intent)
@@ -295,6 +304,7 @@ class EmulationActivity : AppCompatActivity(), SensorEventListener, InputManager
     override fun onDestroy() {
         mainHandler.removeCallbacks(romSwapStopTimeoutRunnable)
         flushPlaytimeSegment()
+        CrashReporter.clearEmulationMarker(this)
         super.onDestroy()
         inputManager.unregisterInputDeviceListener(this)
         stopForegroundService(this)

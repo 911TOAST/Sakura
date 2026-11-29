@@ -55,6 +55,19 @@ struct Profile {
     bool support_geometry_streams{};
     bool support_sampled_image_array_nonuniform_indexing{};
 
+    // Experimental diagnostic: replace guest depth-compare (shadow map) sample results with
+    // "lit" (1.0). Set from Settings::values.shadow_compare_bypass by each renderer profile.
+    // With this set, the emits instead gather raw depth and compare manually in-shader; the
+    // runtime must push a compare-disable sampler (pipeline_helper.h HandleWithoutDepthComparison).
+    bool shadow_compare_bypass{};
+    // Direction of the manual compare above: false = depth <= ref is "lit", true = depth >= ref.
+    bool shadow_compare_manual_flip{};
+
+    // Experimental workaround for drivers (MediaTek-bundled ARM Mali, r44) that mis-evaluate
+    // derivatives for implicit-LOD samples inside divergent fragment control flow, returning
+    // black. Forces every implicit-LOD sample in the fragment stage down to explicit LOD 0.
+    bool force_implicit_lod_explicit{};
+
     bool warp_size_potentially_larger_than_guest{};
 
     bool lower_left_origin_mode{};
@@ -98,6 +111,10 @@ struct Profile {
 
     u64 min_ssbo_alignment{};
     u32 max_user_clip_distances{};
+    /// Host limit for vertex input attributes. When 0 < limit < IR::NUM_GENERICS, guest vertex
+    /// input locations are compacted (see attribute_compaction.h), because a module declaring
+    /// higher locations fails pipeline creation on such hosts. 0 keeps guest numbering.
+    u32 max_vertex_input_attributes{};
 
     /// Allow the SPIR-V backend to decorate fragment FP32 arithmetic as RelaxedPrecision
     bool relax_fp32_precision{};

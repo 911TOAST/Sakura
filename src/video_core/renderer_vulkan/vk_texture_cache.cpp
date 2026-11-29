@@ -886,7 +886,7 @@ void BlitScale(Scheduler& scheduler, VkImage src_image, VkImage dst_image, const
     const bool is_bilinear{is_color && !IsPixelFormatInteger(info.format)};
     const VkFilter vk_filter = is_bilinear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
 
-    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BlitImage);
     scheduler.Record([dst_image, src_image, extent, resources, aspect_mask, resolution, is_2d,
                       vk_filter, up_scaling](vk::CommandBuffer cmdbuf) {
         const VkOffset2D src_size{
@@ -1126,7 +1126,7 @@ void TextureCacheRuntime::BarrierFeedbackLoop() {
         // force the full tile writeback the extension exists to avoid.
         return;
     }
-    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageLayout);
 }
 
 void TextureCacheRuntime::ReinterpretImage(Image& dst, Image& src,
@@ -1156,7 +1156,7 @@ void TextureCacheRuntime::ReinterpretImage(Image& dst, Image& src,
     const VkBuffer copy_buffer = GetTemporaryBuffer(total_size);
     const VkImage dst_image = dst.Handle();
     const VkImage src_image = src.Handle();
-    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageLayout);
     scheduler.Record([dst_image, src_image, copy_buffer, src_aspect_mask, dst_aspect_mask,
                       vk_in_copies, vk_out_copies](vk::CommandBuffer cmdbuf) {
         RangedBarrierRange dst_range;
@@ -1289,9 +1289,29 @@ void TextureCacheRuntime::BlitImage(Framebuffer* dst_framebuffer, ImageView& dst
         return;
     }
     if (aspect_mask == VK_IMAGE_ASPECT_COLOR_BIT && !is_src_msaa && !is_dst_msaa) {
-        blit_image_helper.BlitColor(dst_framebuffer, src, dst_region, src_region, filter,
-                                    operation);
-        return;
+        // A same-format, unscaled, SrcCopy/nearest blit is a pure copy: no format conversion, no
+        // rescale and no filtering. Send it through the transfer path below instead of the
+        // shader helper — on a tiler the shader variant costs a render pass (tile store + load
+        // of the destination), a descriptor commit and a pipeline bind, while the transfer
+        // variant is one blit-engine command and keeps the copy AFBC-compressible.
+        const bool is_plain_copy = src.format == dst.format &&
+                                   operation == Fermi2D::Operation::SrcCopy &&
+                                   filter == Fermi2D::Filter::Point &&
+                                   dst_region.end.x - dst_region.start.x ==
+                                       src_region.end.x - src_region.start.x &&
+                                   dst_region.end.y - dst_region.start.y ==
+                                       src_region.end.y - src_region.start.y &&
+                                   (!blit_src_image ||
+                                    False(blit_src_image->flags & ImageFlagBits::Rescaled)) &&
+                                   (!blit_dst_image ||
+                                    False(blit_dst_image->flags & ImageFlagBits::Rescaled));
+        if (!is_plain_copy) {
+            blit_image_helper.BlitColor(dst_framebuffer, src, dst_region, src_region, filter,
+                                        operation);
+            return;
+        }
+        // Fall through to the transfer-based blit below; the ASSERTs it makes on format and
+        // operation all hold for a qualified copy.
     }
     ASSERT(src.format == dst.format);
     if (aspect_mask == (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)) {
@@ -1333,7 +1353,7 @@ void TextureCacheRuntime::BlitImage(Framebuffer* dst_framebuffer, ImageView& dst
         return;
     }
     const bool is_resolve = is_src_msaa && !is_dst_msaa;
-    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BlitImage);
     scheduler.Record([filter, dst_region, src_region, dst_image, src_image, dst_layers, src_layers,
                       aspect_mask, is_resolve](vk::CommandBuffer cmdbuf) {
         const std::array read_barriers{
@@ -1615,7 +1635,7 @@ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
     });
     const VkImage dst_image = dst.Handle();
     const VkImage src_image = src.Handle();
-    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BlitImage);
     scheduler.Record([dst_image, src_image, aspect_mask, vk_copies](vk::CommandBuffer cmdbuf) {
         RangedBarrierRange dst_range;
         RangedBarrierRange src_range;
@@ -1876,7 +1896,7 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
         temp_wrapper->initialized = true;
 
         // Upload to the temporary non-MSAA image
-        scheduler->RequestOutsideRenderPassOperationContext();
+        scheduler->RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageUpload);
         auto vk_copies = TransformBufferImageCopies(copies, offset, temp_wrapper->aspect_mask);
         const VkBuffer src_buffer = buffer;
         const VkImage temp_vk_image = *temp_wrapper->original_image;
@@ -1914,7 +1934,7 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
     }
 
     // Regular non-MSAA upload (original behavior preserved)
-    scheduler->RequestOutsideRenderPassOperationContext();
+    scheduler->RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageUpload);
     auto vk_copies = TransformBufferImageCopies(copies, offset, aspect_mask);
     const VkBuffer src_buffer = buffer;
     const VkImage vk_image = *original_image;
@@ -1991,10 +2011,19 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
                 vk_copies.emplace_back(
                     TransformBufferImageCopies(copies, offsets_span[index], aspect_mask));
             }
+            // Barrier only over the copied subresource range, matching the upload path: a full
+            // REMAINING_MIP_LEVELS/REMAINING_ARRAY_LAYERS range serializes mips and layers the
+            // copy never touches.
+            RangedBarrierRange range;
+            for (const auto& copies_per_buffer : vk_copies) {
+                for (const auto& copy : copies_per_buffer) {
+                    range.AddLayers(copy.imageSubresource);
+                }
+            }
 
-            scheduler->RequestOutsideRenderPassOperationContext();
+            scheduler->RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageDownload);
             scheduler->Record([buffers = std::move(buffers_vector), image = *temp_wrapper.original_image,
-                               aspect_mask_ = aspect_mask, vk_copies](vk::CommandBuffer cmdbuf) {
+                               aspect_mask_ = aspect_mask, vk_copies, range](vk::CommandBuffer cmdbuf) {
                 const VkImageMemoryBarrier read_barrier{
                     .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                     .pNext = nullptr,
@@ -2005,13 +2034,7 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
                     .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                     .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                     .image = image,
-                    .subresourceRange{
-                        .aspectMask = aspect_mask_,
-                        .baseMipLevel = 0,
-                        .levelCount = VK_REMAINING_MIP_LEVELS,
-                        .baseArrayLayer = 0,
-                        .layerCount = VK_REMAINING_ARRAY_LAYERS,
-                    },
+                    .subresourceRange = range.SubresourceRange(aspect_mask_),
                 };
                 cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                        0, read_barrier);
@@ -2037,13 +2060,7 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
                     .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                     .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                     .image = image,
-                    .subresourceRange{
-                        .aspectMask = aspect_mask_,
-                        .baseMipLevel = 0,
-                        .levelCount = VK_REMAINING_MIP_LEVELS,
-                        .baseArrayLayer = 0,
-                        .layerCount = VK_REMAINING_ARRAY_LAYERS,
-                    },
+                    .subresourceRange = range.SubresourceRange(aspect_mask_),
                 };
                 cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
                                        0, memory_write_barrier, nullptr, image_write_barrier);
@@ -2059,9 +2076,18 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
             vk_copies.emplace_back(
                 TransformBufferImageCopies(copies, offsets_span[index], aspect_mask));
         }
-        scheduler->RequestOutsideRenderPassOperationContext();
+        // Barrier only over the copied subresource range, matching the upload path: a full
+        // REMAINING_MIP_LEVELS/REMAINING_ARRAY_LAYERS range serializes mips and layers the
+        // copy never touches.
+        RangedBarrierRange range;
+        for (const auto& copies_per_buffer : vk_copies) {
+            for (const auto& copy : copies_per_buffer) {
+                range.AddLayers(copy.imageSubresource);
+            }
+        }
+        scheduler->RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageDownload);
         scheduler->Record([buffers = std::move(buffers_vector), image = *original_image,
-                           aspect_mask_ = aspect_mask, vk_copies](vk::CommandBuffer cmdbuf) {
+                           aspect_mask_ = aspect_mask, vk_copies, range](vk::CommandBuffer cmdbuf) {
             const VkImageMemoryBarrier read_barrier{
                 .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
                 .pNext = nullptr,
@@ -2072,13 +2098,7 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image = image,
-                .subresourceRange{
-                    .aspectMask = aspect_mask_,
-                    .baseMipLevel = 0,
-                    .levelCount = VK_REMAINING_MIP_LEVELS,
-                    .baseArrayLayer = 0,
-                    .layerCount = VK_REMAINING_ARRAY_LAYERS,
-                },
+                .subresourceRange = range.SubresourceRange(aspect_mask_),
             };
             cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                    0, read_barrier);
@@ -2104,13 +2124,7 @@ void Image::DownloadMemory(std::span<VkBuffer> buffers_span, std::span<size_t> o
                 .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
                 .image = image,
-                .subresourceRange{
-                    .aspectMask = aspect_mask_,
-                    .baseMipLevel = 0,
-                    .levelCount = VK_REMAINING_MIP_LEVELS,
-                    .baseArrayLayer = 0,
-                    .layerCount = VK_REMAINING_ARRAY_LAYERS,
-                },
+                .subresourceRange = range.SubresourceRange(aspect_mask_),
             };
             cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
                                    0, memory_write_barrier, nullptr, image_write_barrier);
@@ -2355,9 +2369,12 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
     // Native GPU mode: ask the driver to decode native ASTC straight to 8-bit UNORM/SRGB. Switch
     // ASTC content is LDR, so the default FP16 decode costs bandwidth without adding precision;
     // VK_EXT_astc_decode_mode is the only way to select the cheaper fixed-point hardware path.
+    // The gate is on the RESOLVED view format, not the guest pixel format: a BCn texture that was
+    // recompressed to ASTC 4x4 for Mali carries a BCn info.format, and only the resolved format
+    // tells whether the view actually holds ASTC data that the decode mode applies to.
     const bool native_astc_view =
         (Settings::values.native_gpu_mode.GetValue() || device->IsMalikanMode()) &&
-        device->IsAstcDecodeModeSupported() && IsPixelFormatASTC(image.info.format) &&
+        device->IsAstcDecodeModeSupported() &&
         format_info.format >= VK_FORMAT_ASTC_4x4_UNORM_BLOCK &&
         format_info.format <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
     if (native_astc_view) {
@@ -2721,7 +2738,10 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
     pass_cache = &runtime.render_pass_cache;
 
     RenderPassKey clear_key = renderpass_key;
-    clear_key.color_clear = true;
+    // All-aspect clear variant: every valid colour bit set. Partial-aspect
+    // variants are built on demand in RenderPassClearAspect().
+    clear_key.color_clear_mask =
+        num_colors != 0 ? static_cast<u8>((1u << num_colors) - 1u) : u8{0};
     clear_key.depth_clear = has_depth;
     clear_key.stencil_clear = has_stencil;
 
@@ -2784,7 +2804,7 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
 VkRenderPass Framebuffer::RenderPassStoreElide(u16 mask, bool general_layout, bool feedback_layout,
                                                bool clear) const {
     RenderPassKey key = base_key;
-    key.color_clear = clear;
+    key.color_clear_mask = clear ? static_cast<u8>((1u << num_color_buffers) - 1u) : u8{0};
     key.depth_clear = clear && has_depth;
     key.stencil_clear = clear && has_stencil;
     // Mirror the variant selection in CreateFramebuffer: a feedback pass keeps the optimal layout,
@@ -2796,6 +2816,20 @@ VkRenderPass Framebuffer::RenderPassStoreElide(u16 mask, bool general_layout, bo
     key.optimal_layout = use_feedback ? true : (effective_general ? false : base_key.optimal_layout);
     key.feedback_loop = use_feedback;
     key.store_elide_mask = mask;
+    return pass_cache->Get(key);
+}
+
+VkRenderPass Framebuffer::RenderPassClearAspect(u8 color_mask, bool depth_clear,
+                                                bool stencil_clear, bool general_layout,
+                                                bool feedback_layout) const {
+    const bool use_feedback = feedback_layout && feedback_supported;
+    const bool effective_general = general_layout || (feedback_layout && !feedback_supported);
+    RenderPassKey key = base_key;
+    key.color_clear_mask = color_mask;
+    key.depth_clear = depth_clear && has_depth;
+    key.stencil_clear = stencil_clear && has_stencil;
+    key.optimal_layout = use_feedback ? true : (effective_general ? false : base_key.optimal_layout);
+    key.feedback_loop = use_feedback;
     return pass_cache->Get(key);
 }
 
@@ -2851,7 +2885,7 @@ void TextureCacheRuntime::TransitionImageLayout(Image& image) {
                 .layerCount = VK_REMAINING_ARRAY_LAYERS,
             },
         };
-        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageLayout);
         scheduler.Record([barrier](vk::CommandBuffer cmdbuf) {
             cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE,
                                    vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, barrier);
@@ -2909,7 +2943,7 @@ void Image::TransitionLayout(VkImageLayout new_layout, VkAccessFlags src_access,
             .layerCount = VK_REMAINING_ARRAY_LAYERS,
         },
     };
-    scheduler->RequestOutsideRenderPassOperationContext();
+    scheduler->RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageLayout);
     scheduler->Record([barrier, src_stage, dst_stage](vk::CommandBuffer cmdbuf) {
         cmdbuf.PipelineBarrier(src_stage, dst_stage, 0, barrier);
     });

@@ -723,6 +723,27 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
+                    BooleanSetting.RENDERER_CLEAR_LOADOP_PARTIAL,
+                    titleId = R.string.renderer_clear_loadop_partial,
+                    descriptionId = R.string.renderer_clear_loadop_partial_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_TILEFLOW_COUNTERS,
+                    titleId = R.string.renderer_tileflow_counters,
+                    descriptionId = R.string.renderer_tileflow_counters_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_DRS,
+                    titleId = R.string.renderer_drs,
+                    descriptionId = R.string.renderer_drs_description
+                )
+            )
+            put(
+                SwitchSetting(
                     BooleanSetting.RENDERER_STORE_ELISION,
                     titleId = R.string.renderer_store_elision,
                     descriptionId = R.string.renderer_store_elision_description
@@ -789,6 +810,20 @@ abstract class SettingsItem(
                     BooleanSetting.RENDERER_DRAW_STATE_CACHE,
                     titleId = R.string.renderer_draw_state_cache,
                     descriptionId = R.string.renderer_draw_state_cache_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_DRAW_BURST,
+                    titleId = R.string.renderer_draw_burst,
+                    descriptionId = R.string.renderer_draw_burst_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_FLUSH_GOVERNOR,
+                    titleId = R.string.renderer_flush_governor,
+                    descriptionId = R.string.renderer_flush_governor_description
                 )
             )
             put(
@@ -950,6 +985,27 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
+                    BooleanSetting.SHADOW_COMPARE_BYPASS,
+                    titleId = R.string.shadow_compare_bypass,
+                    descriptionId = R.string.shadow_compare_bypass_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.SHADOW_COMPARE_MANUAL_FLIP,
+                    titleId = R.string.shadow_compare_manual_flip,
+                    descriptionId = R.string.shadow_compare_manual_flip_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.FORCE_STATIC_VERTEX_INPUT,
+                    titleId = R.string.force_static_vertex_input,
+                    descriptionId = R.string.force_static_vertex_input_description
+                )
+            )
+            put(
+                SwitchSetting(
                     BooleanSetting.RENDERER_REACTIVE_FLUSHING,
                     titleId = R.string.renderer_reactive_flushing,
                     descriptionId = R.string.renderer_reactive_flushing_description
@@ -1018,13 +1074,18 @@ abstract class SettingsItem(
 
                 override fun reset() = setBoolean(defaultValue)
             }
-            put(
-                SwitchSetting(
-                    panvkDriver,
-                    titleId = R.string.panvk_driver,
-                    descriptionId = R.string.panvk_driver_description
+            // PanVK builds need a patched vendor driver; hooking one of these packages on an
+            // Adreno device (or without the patch) crashes on the first Vulkan instance. Only
+            // expose the toggle on Mali hardware.
+            if (!GpuDriverHelper.isAdrenoGpu()) {
+                put(
+                    SwitchSetting(
+                        panvkDriver,
+                        titleId = R.string.panvk_driver,
+                        descriptionId = R.string.panvk_driver_description
+                    )
                 )
-            )
+            }
             put(
                 SwitchSetting(
                     BooleanSetting.ENABLE_BUFFER_HISTORY,
@@ -1172,6 +1233,13 @@ abstract class SettingsItem(
                     BooleanSetting.UI_TRANSITION_ANIMATION,
                     titleId = R.string.ui_transition_animation,
                     descriptionId = R.string.ui_transition_animation_description,
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.UI_LAUNCH_SPRING,
+                    titleId = R.string.ui_launch_spring,
+                    descriptionId = R.string.ui_launch_spring_description,
                 )
             )
             put(

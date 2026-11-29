@@ -32,7 +32,7 @@ import org.yuzu.yuzu_emu.utils.GpuDriverHelper
 import org.yuzu.yuzu_emu.utils.InputHandler
 import org.yuzu.yuzu_emu.utils.NativeConfig
 import org.yuzu.yuzu_emu.utils.DirectoryInitialization
-import org.yuzu.yuzu_emu.utils.ThemeHelper
+import org.yuzu.yuzu_emu.ui.theme.ThemeController
 import org.yuzu.yuzu_emu.utils.FullscreenHelper
 import org.yuzu.yuzu_emu.utils.FontManager
 import org.yuzu.yuzu_emu.utils.IconHelper
@@ -373,6 +373,9 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.RENDERER_ASYNC_DIRECT_PRESENT.key)
             add(BooleanSetting.RENDERER_MAXWELL_BYPASS.key)
             add(BooleanSetting.RENDERER_CLEAR_LOADOP.key)
+            add(BooleanSetting.RENDERER_CLEAR_LOADOP_PARTIAL.key)
+            add(BooleanSetting.RENDERER_DRS.key)
+            add(BooleanSetting.RENDERER_TILEFLOW_COUNTERS.key)
             add(BooleanSetting.RENDERER_STORE_ELISION.key)
             add(BooleanSetting.SKIP_CPU_READBACK.key)
             add(BooleanSetting.APPROX_OCCLUSION_QUERIES.key)
@@ -398,6 +401,7 @@ class SettingsFragmentPresenter(
     private val experimentSettings = listOf(
         BooleanSetting.RENDERER_MAXWELL_BYPASS,
         BooleanSetting.RENDERER_DRAW_STATE_CACHE,
+        BooleanSetting.RENDERER_DRAW_BURST,
         BooleanSetting.RENDERER_CLEAR_LOADOP,
         BooleanSetting.RENDERER_STORE_ELISION,
         BooleanSetting.RENDERER_RELAXED_PRECISION,
@@ -411,6 +415,8 @@ class SettingsFragmentPresenter(
         BooleanSetting.ENABLE_BUFFER_HISTORY,
         BooleanSetting.ENABLE_GPU_BUFFER_READBACK,
         BooleanSetting.RENDERER_ASYNCHRONOUS_SHADERS,
+        BooleanSetting.SHADOW_COMPARE_BYPASS,
+        BooleanSetting.FORCE_STATIC_VERTEX_INPUT,
         BooleanSetting.NO_WELL,
         BooleanSetting.RENDERER_ASYNC_PRESENTATION,
         BooleanSetting.RENDERER_REACTIVE_FLUSHING,
@@ -439,7 +445,9 @@ class SettingsFragmentPresenter(
             add(HeaderSetting(R.string.experiments_group_draw))
             add(BooleanSetting.RENDERER_MAXWELL_BYPASS.key)
             add(BooleanSetting.RENDERER_DRAW_STATE_CACHE.key)
+            add(BooleanSetting.RENDERER_DRAW_BURST.key)
             add(BooleanSetting.RENDERER_CLEAR_LOADOP.key)
+            add(BooleanSetting.RENDERER_CLEAR_LOADOP_PARTIAL.key)
             add(BooleanSetting.RENDERER_STORE_ELISION.key)
             add(BooleanSetting.RENDERER_BCN_TO_ASTC.key)
             add(BooleanSetting.RENDERER_AFBC_LAYOUTS.key)
@@ -447,6 +455,7 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.RENDERER_FEEDBACK_LOOP_LAYOUT.key)
 
             add(HeaderSetting(R.string.experiments_group_present))
+            add(BooleanSetting.RENDERER_DRS.key)
             add(BooleanSetting.RENDERER_CORE_PINNING.key)
             add(BooleanSetting.RENDERER_ASYNC_DIRECT_PRESENT.key)
 
@@ -458,6 +467,8 @@ class SettingsFragmentPresenter(
             add(HeaderSetting(R.string.experiments_group_shaders))
             add(BooleanSetting.RENDERER_RELAXED_PRECISION.key)
             add(BooleanSetting.RENDERER_ASYNCHRONOUS_SHADERS.key)
+            add(BooleanSetting.SHADOW_COMPARE_BYPASS.key)
+            add(BooleanSetting.FORCE_STATIC_VERTEX_INPUT.key)
             add(BooleanSetting.NO_WELL.key)
 
             add(HeaderSetting(R.string.experiments_group_risky))
@@ -1223,6 +1234,7 @@ class SettingsFragmentPresenter(
                 override fun getInt(needsGlobal: Boolean): Int = IntSetting.THEME.getInt()
                 override fun setInt(value: Int) {
                     IntSetting.THEME.setInt(value)
+                    ThemeController.refresh()
                     settingsViewModel.setShouldRecreate(true)
                 }
 
@@ -1234,6 +1246,7 @@ class SettingsFragmentPresenter(
                 override val defaultValue: Int = IntSetting.THEME.defaultValue
                 override fun reset() {
                     IntSetting.THEME.setInt(defaultValue)
+                    ThemeController.refresh()
                     settingsViewModel.setShouldRecreate(true)
                 }
             }
@@ -1288,7 +1301,7 @@ class SettingsFragmentPresenter(
                 override fun getInt(needsGlobal: Boolean): Int = IntSetting.THEME_MODE.getInt()
                 override fun setInt(value: Int) {
                     IntSetting.THEME_MODE.setInt(value)
-                    ThemeHelper.setDefaultNightMode(value)
+                    ThemeController.refresh()
                 }
 
                 override val key: String = IntSetting.THEME_MODE.key
@@ -1301,7 +1314,7 @@ class SettingsFragmentPresenter(
                 override val defaultValue: Int = IntSetting.THEME_MODE.defaultValue
                 override fun reset() {
                     IntSetting.THEME_MODE.setInt(defaultValue)
-                    ThemeHelper.setDefaultNightMode(defaultValue)
+                    ThemeController.refresh()
                 }
             }
 
@@ -1340,6 +1353,7 @@ class SettingsFragmentPresenter(
 
                 override fun setInt(value: Int) {
                     IntSetting.STATIC_THEME_COLOR.setInt(value)
+                    ThemeController.refresh()
                     settingsViewModel.setShouldRecreate(true)
                 }
 
@@ -1353,6 +1367,7 @@ class SettingsFragmentPresenter(
 
                 override fun reset() {
                     IntSetting.STATIC_THEME_COLOR.reset()
+                    ThemeController.refresh()
                     settingsViewModel.setShouldRecreate(true)
                 }
             }
@@ -1432,6 +1447,7 @@ class SettingsFragmentPresenter(
 
                 override fun setBoolean(value: Boolean) {
                     BooleanSetting.BLACK_BACKGROUNDS.setBoolean(value)
+                    ThemeController.refresh()
                     settingsViewModel.setShouldRecreate(true)
                 }
 
@@ -1446,6 +1462,7 @@ class SettingsFragmentPresenter(
                 override fun reset() {
                     BooleanSetting.BLACK_BACKGROUNDS
                         .setBoolean(BooleanSetting.BLACK_BACKGROUNDS.defaultValue)
+                    ThemeController.refresh()
                     settingsViewModel.setShouldRecreate(true)
                 }
             }

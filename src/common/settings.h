@@ -428,6 +428,20 @@ struct Values {
     // Experimental: skip the NVIDIA Maxwell shader workaround pass. This does not bypass
     // Maxwell shader translation; Switch shaders are still translated to SPIR-V.
     SwitchableSetting<bool> no_well{linkage, false, "no_well", Category::RendererDebug};
+    // Experimental: make every guest depth-compare (shadow map) sample return "lit". Diagnostic
+    // switch for black-model bugs: if objects gain texture/lighting with this on, the shadow-map
+    // compare path is the culprit on this driver.
+    SwitchableSetting<bool> shadow_compare_bypass{linkage, false, "shadow_compare_bypass",
+                                                  Category::RendererDebug};
+    // Experimental: flips the direction of the manual in-shader depth compare used by
+    // shadow_compare_bypass (false: depth <= ref is "lit", true: depth >= ref is "lit").
+    SwitchableSetting<bool> shadow_compare_manual_flip{linkage, false, "shadow_compare_manual_flip",
+                                                       Category::RendererDebug};
+    // Experimental: never use VK_EXT_vertex_input_dynamic_state, even in Malikan mode. Diagnostic
+    // for suspected ARM r4x driver bugs where dynamic vertex input strides/bindings misbehave
+    // (ANGLE blacklists the feature on ARM < r48).
+    SwitchableSetting<bool> force_static_vertex_input{linkage, false, "force_static_vertex_input",
+                                                      Category::RendererDebug};
     // Draw-path experiments are read when the draw or the render pass is built, never cached at
     // startup, so they can be flipped mid-session to bisect a regression without relaunching.
     //
@@ -442,6 +456,23 @@ struct Values {
     SwitchableSetting<bool> renderer_clear_loadop{linkage, true, "renderer_clear_loadop",
                                                   Category::RendererDebug,
                                                   Specialization::Default, true, true};
+    // Extends the clear-loadop path to partial clears: single RT of an MRT target, depth without
+    // stencil (and vice versa), and scissored clears whose clamped rect still covers the whole
+    // render area. Only aspects the guest actually clears become CLEAR; every other aspect keeps
+    // LOAD, so it is a superset of the legacy all-aspect gate. Reverting to off restores the
+    // all-aspect-only behaviour.
+    SwitchableSetting<bool> renderer_clear_loadop_partial{linkage, true,
+                                                          "renderer_clear_loadop_partial",
+                                                          Category::RendererDebug,
+                                                          Specialization::Default, true, true};
+    // Dynamic resolution scaling: when the present-to-present frame time stays over ~1.15x the
+    // 60Hz target for a while, steps the internal resolution one level down and back up on
+    // sustained headroom; also steps down when AThermal reports the part at its thermal limit.
+    // Never rises above the level the user picked. Changes walk the same live-rescale path as the
+    // resolution slider, so it is off by default (visible resolution changes are a visual
+    // trade) and only reacts to sustained or thermal pressure.
+    SwitchableSetting<bool> renderer_drs{linkage, false, "renderer_drs", Category::RendererDebug,
+                                         Specialization::Default, true, true};
     // Drop degenerate draws that cannot produce a primitive: triangles with fewer than three
     // vertices and lines with fewer than two. Titles issue these for empty batches and the pipeline
     // setup costs more than the draw. Turn it off if a scene loses geometry.
@@ -473,6 +504,12 @@ struct Values {
     SwitchableSetting<bool> renderer_store_elision{linkage, true, "renderer_store_elision",
                                                    Category::RendererDebug,
                                                    Specialization::Default, true, true};
+    // Log tile-flow diagnostics (render-pass begins, mid-frame render-pass breaks by cause,
+    // clear-as-loadOp hits, elided stores) once every ~600 frames to the Vulkan log. Counters are
+    // always collected; this only toggles the periodic logcat dump.
+    SwitchableSetting<bool> renderer_tileflow_counters{linkage, false, "renderer_tileflow_counters",
+                                                       Category::RendererDebug,
+                                                       Specialization::Default, true, true};
     // Recompress guest BCn colour textures (BC1/BC2/BC3/BC7) to native ASTC 4x4 at upload instead
     // of inflating them to uncompressed RGBA8. Mali samples ASTC natively, so this keeps texture
     // memory and fetch bandwidth close to the guest format (4x smaller than RGBA8) like a native
@@ -523,6 +560,29 @@ struct Values {
     SwitchableSetting<bool> renderer_draw_state_cache{linkage, false, "renderer_draw_state_cache",
                                                       Category::RendererDebug,
                                                       Specialization::Default, true, true};
+    // Draw-burst fast path: consecutive steady-state draws that resolve to identical
+    // command-stream state (pipeline, descriptor sets, dynamic state) are collected into one
+    // burst packet by the scheduler and emitted as a single recorded command, instead of one
+    // command object per draw. Command-stream order is preserved exactly (see Scheduler::
+    // RecordDraw); this only removes per-draw recording overhead, so correctness does not
+    // depend on it. Draws are only eligible after the draw-state cache has confirmed nothing
+    // changed, which is why it is listed as an experimental A/B toggle here rather than a
+    // measured default.
+    SwitchableSetting<bool> renderer_draw_burst{linkage, false, "renderer_draw_burst",
+                                                Category::RendererDebug,
+                                                Specialization::Default, true, true};
+    // Learning flush governor (see FLUSH_GOVERNOR.md): the texture cache learns, per image,
+    // which guest byte ranges it already read back from the GPU and at which modification
+    // tick. A flush request fully inside a learned span while the tick is unchanged is
+    // answered straight from guest memory instead of triggering another GPU -> CPU download,
+    // and pitch-linear images polled in sub-regions are downloaded by full row groups
+    // instead of whole images. Every reduction is backed by data a previous download of
+    // this very image already produced, so the bytes the CPU observes are bit-exact; any
+    // GPU modification bumps the image's modification tick and expires the learned spans.
+    // Experimental A/B toggle, off by default, mirroring the flush path exactly when off.
+    SwitchableSetting<bool> renderer_flush_governor{linkage, false, "renderer_flush_governor",
+                                                    Category::RendererDebug,
+                                                    Specialization::Default, true, true};
     // Marks every FP32 arithmetic result in a fragment shader RelaxedPrecision, which tells the
     // driver it may evaluate that chain at reduced precision. Mali and Adreno run 16-bit float math
     // at twice the rate of FP32 and with lower register pressure, so a driver that honours the
@@ -1085,7 +1145,7 @@ struct Values {
     Setting<GpuLogLevel> gpu_log_level{linkage, GpuLogLevel::Off, "gpu_log_level",
                                        Category::Debugging};
     Setting<bool> gpu_log_vulkan_calls{linkage, true, "gpu_log_vulkan_calls", Category::Debugging};
-    Setting<bool> gpu_log_shader_dumps{linkage, false, "gpu_log_shader_dumps", Category::Debugging};
+    Setting<bool> gpu_log_shader_dumps{linkage, true, "gpu_log_shader_dumps", Category::Debugging}; // TEMP_DEBUG
     Setting<bool> gpu_log_memory_tracking{linkage, true, "gpu_log_memory_tracking",
                                            Category::Debugging};
     Setting<bool> gpu_log_driver_debug{linkage, true, "gpu_log_driver_debug", Category::Debugging};
@@ -1119,9 +1179,10 @@ struct Values {
     /// services. Those are unreachable and are otherwise refused; pointing this
     /// at a replacement network - Nextendo and similar, which reimplement
     /// identity and matchmaking and which a modded console reaches by
-    /// redirecting its DNS - turns the refusal into a redirect. Empty keeps the
-    /// refuse-everything behaviour.
-    Setting<std::string> network_replacement_host{linkage, "", "network_replacement_host",
+    /// redirecting its DNS - turns the refusal into a redirect. Defaults to
+    /// nextendo.network; set to empty for the refuse-everything behaviour.
+    Setting<std::string> network_replacement_host{linkage, "nextendo.network",
+                                                  "network_replacement_host",
                                                   Category::Network};
 
     // WebService

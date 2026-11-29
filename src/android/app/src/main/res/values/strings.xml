@@ -506,8 +506,7 @@
     <string name="user_data_import_failed_description">Make sure the user data folders are at the root of the zip folder and contain a config file at config/config.ini and try again.</string>
     <string name="reddit_link" translatable="false">https://www.reddit.com/r/suyu/</string>
     <!-- Quiet pointer to a one-developer game made with the same codebase. -->
-    <string name="neotron_credit_title">Also try NE0TR0N!!</string>
-    <string name="neotron_credit">A small game made by one dev.</string>
+    <string name="neotron_credit_title">Also try NE0TR0N</string>
     <string name="neotron_link" translatable="false">https://www.roblox.com/games/78128522742858/NE0TR0N</string>
 
     <!-- General settings strings -->
@@ -655,6 +654,10 @@
     <string name="experiments_group_risky">May cause glitches</string>
     <string name="renderer_draw_state_cache">Reuse draw state (experimental)</string>
     <string name="renderer_draw_state_cache_description">When a draw repeats the previous one with no register write, memory invalidation or render pass start in between, keeps the pipeline, descriptor sets and dynamic state that are already bound instead of re-reading the guest descriptors and rewriting identical sets. The pipeline key is still checked separately. Turn it off if a game shows stale textures, wrong bindings or missing effects.</string>
+    <string name="renderer_draw_burst">Draw-burst batching</string>
+    <string name="renderer_draw_burst_description">Folds consecutive draws that run with identical bound state into one command instead of recording one command per draw. Draw order is preserved exactly; only the CPU-side recording overhead shrinks. Turn it off if a game shows geometry drawn with the wrong state.</string>
+    <string name="renderer_flush_governor">Adaptive flush governor (experimental)</string>
+    <string name="renderer_flush_governor_description">Learns each image\'s GPU-to-CPU readback pattern: when the game polls guest memory inside a range that was already read back at the current GPU modification tick, the poll is answered from memory at zero GPU cost, and single-plane images polled in small sections are read back by the affected rows instead of the whole surface. Every served byte is bit-exact; any GPU write expires what was learned. This can cut large readback bandwidth on devices where the CPU frequently polls GPU-written buffers. Turn it off if a game shows stale pixels or corrupted frames after heavy CPU readbacks.</string>
     <string name="renderer_static_frame_skip">Skip recompositing a static frame (developer)</string>
     <string name="renderer_static_frame_skip_description">When the guest recorded no draw since the last presented frame and the layer layout has not changed, keeps the frame that is already on screen instead of drawing it again. A static menu, pause screen or dialogue box then costs no GPU bandwidth at all: no render pass, no full-screen read and no swapchain write. The pixels are identical because the guest produced nothing new to show. Leave it off unless you are testing: an update that reaches guest memory without a draw, such as a decoder writing the displayed surface in place, is not detected and would hold the previous frame until the next real one.</string>
     <string name="renderer_core_pinning">Pin emulator threads to fast cores (experimental)</string>
@@ -667,6 +670,12 @@
     <string name="renderer_maxwell_bypass_description">Skips re-deriving the graphics pipeline on draws where the game wrote no register that can change it, so a repeating frame only re-issues its draw commands. Only takes effect on devices with the full extended dynamic state set; elsewhere the switch does nothing. Turn it off if a game shows state leaking between draws, missing effects or wrong topology.</string>
     <string name="renderer_clear_loadop">Clear as render pass load (experimental)</string>
     <string name="renderer_clear_loadop_description">When the game clears a whole render target before drawing into it, starts the render pass with that clear instead of loading the old contents first and then clearing them. On a tile-based GPU the load reads the entire render target from memory only for the clear to throw it away, so this removes a full attachment read per cleared target. The clear values and covered pixels are exactly the ones the game asked for; partial clears and clears after a draw still use the normal path. Turn it off if a scene shows stale pixels or a target that should have kept its contents.</string>
+    <string name="renderer_clear_loadop_partial">Widen clear-as-load to partial clears (experimental)</string>
+    <string name="renderer_clear_loadop_partial_description">Extends the setting above to clears the old path rejected: clearing one target of several, clearing depth without stencil (or the reverse), and scissor-tested clears whose final rectangle still covers the whole render target. Only the aspects the game actually clears are defined at pass begin; every other attachment keeps loading its old contents, so nothing outside the clear changes. Turn it off to go back to whole-target clears only. Disable the setting above too if a scene shows stale pixels.</string>
+    <string name="renderer_tileflow_counters">Render-pass diagnostic counters (debug)</string>
+    <string name="renderer_drs">Dynamic resolution (experimental)</string>
+    <string name="renderer_drs_description">Lowers the internal resolution one step at a time when the time between presents stays above roughly 1.15x a 60 Hz frame for a couple of seconds, and climbs back slowly when frame times recover; also drops a step when Android forecasts the GPU is about to hit its thermal limit. Never goes above the resolution you picked and never below three-quarters resolution. Resolution changes are visible while it works, so it is off by default; turn it off to pin the resolution slider again.</string>
+    <string name="renderer_tileflow_counters_description">Counts render pass begins and the reasons passes are interrupted (image upload, download, layout change, compute, blit, present) plus how many clear-as-load hits and elided stores occurred, and prints running totals to the emulation log under the TileFlow tag every 600 frames (about 10 seconds at 60 fps). Costs a few atomic increments per pass; leave off while playing, on while profiling.</string>
     <string name="renderer_store_elision">Skip dead render target writeback (experimental)</string>
     <string name="renderer_store_elision_description">When the next render pass clears a target this pass just drew, skips writing that target back to memory at the end of the pass, because the clear throws the contents away without reading them. On a tile-based GPU the store writes the whole target to memory for nothing, so this removes a full attachment write per dead target. Only targets the very next pass provably re-clears are skipped; anything that is sampled, presented or loaded again keeps its writeback, so the image is unchanged. Turn it off if a scene shows stale or missing contents on a render target.</string>
     <string name="renderer_relaxed_precision">Relaxed fragment precision (experimental)</string>
@@ -689,6 +698,38 @@
     <string name="renderer_async_direct_present_description">Hands the zero-copy Malikan frame to the display from a dedicated thread, so the CPU starts the next frame instead of waiting for the render worker to drain. Mali GPUs only, and it takes effect when a game starts. Turn it off if a device shows pacing or surface glitches.</string>
     <string name="renderer_reactive_flushing">Use reactive flushing</string>
     <string name="renderer_reactive_flushing_description">Improves rendering accuracy in some games at the cost of performance.</string>
+    <string name="shadow_compare_bypass">Bypass shadow map compare (experiments)</string>
+    <string name="shadow_compare_bypass_description">Makes all shadow-map samples return "lit". Diagnostic: turns black, unlit 3D objects textured. Do not expect correct shadows while on.</string>
+    <string name="shadow_compare_manual_flip">Shadow compare: flip direction (experiments)</string>
+    <string name="shadow_compare_manual_flip_description">With "Bypass shadow map compare" on, flips the in-shader depth comparison (depth &gt;= ref instead of depth &lt;= ref). Toggle if shadows/shading appear inverted.</string>
+    <string name="force_static_vertex_input">Force static vertex input (experiments)</string>
+    <string name="force_static_vertex_input_description">Never use VK_EXT_vertex_input_dynamic_state, even in Malikan/Native modes. Diagnostic for suspected ARM driver vertex-binding stride bugs. Increases pipeline variants.</string>
+
+    <!-- Smart Storage Cleanup -->
+    <string name="storage_cleanup">Smart storage cleanup</string>
+    <string name="storage_cleanup_description">Find and remove orphaned shader caches, leftover mod folders and temporary files. Nothing is deleted without your confirmation.</string>
+    <string name="storage_cleanup_scanning">Scanning…</string>
+    <string name="storage_cleanup_nothing_found">No leftover files found. Storage is clean!</string>
+    <string name="storage_cleanup_summary_header">%1$d items found · up to %2$s recoverable</string>
+    <string name="storage_cleanup_entry">%1$s\n%2$s · %3$s</string>
+    <string name="storage_cleanup_delete_selected">Delete selected</string>
+    <string name="storage_cleanup_confirm_title">Delete diagnostic files?</string>
+    <string name="storage_cleanup_confirm_message">Some selected items are diagnostic files (crash reports etc.). Double-check that you do not need them before deleting.</string>
+    <string name="storage_cleanup_complete">Cleanup complete</string>
+    <string name="storage_cleanup_done">Removed %1$d items and freed %2$s.</string>
+    <string name="storage_cleanup_done_with_failures">Removed %1$d items and freed %2$s. %3$d items could not be deleted (possibly in use).</string>
+    <string name="storage_cleanup_category_shader_cache">Orphaned shader cache</string>
+    <string name="storage_cleanup_category_mods">Orphaned mod / update folder</string>
+    <string name="storage_cleanup_category_temp">Temporary file (app cache)</string>
+    <string name="storage_cleanup_category_crash_logs">Crash report / diagnostic log</string>
+
+    <!-- Precompile all shaders -->
+    <string name="precompile_shaders">Build all shaders before launch</string>
+    <string name="precompile_shaders_description">On the next launch, every cached shader for this game is compiled on the loading screen and the queue is always waited out before the game starts, even with the disk shader cache off. On for this game.</string>
+    <string name="precompile_shaders_off_description">On the next launch, every cached shader for this game is compiled on the loading screen and the queue is always waited out before the game starts, even with the disk shader cache off. Off for this game.</string>
+    <string name="precompile_shaders_enabled">Build shaders: On</string>
+    <string name="precompile_shaders_disabled">Build shaders: Off</string>
+    <string name="precompile_shaders_running">Marked all cached shaders for building. Launch the game to run the compile on the loading screen.</string>
     <string name="mali_afrc">Mali AFRC compression (experimental)</string>
     <string name="mali_afrc_description">Asks Mali for the strongest fixed-rate compression (2:1, 4 bits per component) on eligible render targets. The Mali profile already applies the lighter 4:3 rate on its own; this switch selects 2:1. It cuts render-target memory traffic but can slightly change image quality. Unsupported images use the normal path.</string>
     <string name="frame_gen">Lemon FG</string>
@@ -899,6 +940,7 @@
     <string name="close">Close</string>
     <string name="copy">Copy</string>
     <string name="crash_report_title">Last crash report</string>
+    <string name="no_app_to_open_link">No app found to open this link</string>
     <string name="crash_report_message">The app crashed last time. The report below can be copied and shared to help fix it.</string>
     <string name="learn_more">Learn more</string>
     <string name="auto">Auto</string>
@@ -1201,6 +1243,7 @@
 
     <!-- GPU overclock factors -->
     <string name="off">Off</string>
+    <string name="on">On</string>
     <string name="fast_gpu_medium">Medium (256)</string>
     <string name="fast_gpu_high">High (512)</string>
     <string name="fast_gpu_veryhigh">Very High (1024)</string>
@@ -1447,6 +1490,8 @@
     <string name="ui_entrance_animation_description">Rise and fade list rows the first time they scroll into view.</string>
     <string name="ui_transition_animation">Screen transitions</string>
     <string name="ui_transition_animation_description">Animate the window when launching a game or switching screens.</string>
+    <string name="ui_launch_spring">Springy game launch</string>
+    <string name="ui_launch_spring_description">Settle into the game with a spring physics animation when you open it. Best with the Kinetic animation style.</string>
     <string name="fullscreen_mode">Fullscreen mode</string>
     <string name="fullscreen_mode_description">Hide Android system bars across app screens. Swipe from an edge to reveal them temporarily.</string>
     <string name="change_app_icon">App Icon</string>
@@ -2170,6 +2215,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="tweaks_optimal_attachments">Optimal pass attachments (fallback: turn off)</string>
     <string name="tweaks_feedback_loop_layout">Feedback-loop layout (keeps compression on self-sampling draws)</string>
     <string name="tweaks_draw_state_cache">Reuse draw bindings (skip per-draw descriptor work)</string>
+    <string name="tweaks_draw_burst">Draw-burst batching (fold repeated draws into packets)</string>
     <string name="tweaks_core_pinning">Pin emulator threads to fast cores (next game start)</string>
     <string name="tweaks_gpu_overclock">GPU overclock</string>
     <string name="tweaks_raster_order">Relaxed raster order (Mali, needs driver support)</string>

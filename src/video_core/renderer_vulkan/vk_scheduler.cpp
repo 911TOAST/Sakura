@@ -5,6 +5,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <bit>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -39,22 +41,37 @@ u16 StoreElideMask(const Framebuffer& current, const Framebuffer& next) {
     u16 mask = 0;
     const auto& cur_images = current.Images();
     const auto& next_images = next.Images();
+    const auto& cur_ranges = current.ImageRanges();
+    const auto& next_ranges = next.ImageRanges();
     const u32 cur_colors = current.NumColorBuffers();
     const u32 next_colors = next.NumColorBuffers();
+    // Eliding the store is only safe when the clearing pass discards exactly the content this
+    // pass wrote: loadOp CLEAR and storeOp DONT_CARE apply to the attachment's image *view*,
+    // so the views must be identical. Two framebuffers may share one VkImage with different
+    // mip ranges or array layers (bloom chains, texture-array targets); matching by image only
+    // would drop the store of a write the clear never shows.
+    // VkImageSubresourceRange is a plain C struct with no operator==; compare field-wise.
+    const auto range_equal = [](const VkImageSubresourceRange& a, const VkImageSubresourceRange& b) {
+        return a.aspectMask == b.aspectMask && a.baseMipLevel == b.baseMipLevel &&
+               a.levelCount == b.levelCount && a.baseArrayLayer == b.baseArrayLayer &&
+               a.layerCount == b.layerCount;
+    };
+    const auto same_range = [&](u32 k, u32 j) {
+        return cur_images[k] == next_images[j] && range_equal(cur_ranges[k], next_ranges[j]);
+    };
     for (u32 k = 0; k < cur_colors; ++k) {
         if (cur_images[k] == VK_NULL_HANDLE) {
             continue;
         }
         for (u32 j = 0; j < next_colors; ++j) {
-            if (cur_images[k] == next_images[j]) {
+            if (same_range(k, j)) {
                 mask |= static_cast<u16>(1u << k);
                 break;
             }
         }
     }
     if (current.HasAspectDepthBit() && next.HasAspectDepthBit() &&
-        cur_images[cur_colors] != VK_NULL_HANDLE &&
-        cur_images[cur_colors] == next_images[next_colors]) {
+        cur_images[cur_colors] != VK_NULL_HANDLE && same_range(cur_colors, next_colors)) {
         mask |= static_cast<u16>(1u << cur_colors);
     }
     return mask;
@@ -87,6 +104,50 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
 }
 
 Scheduler::~Scheduler() = default;
+
+namespace {
+constexpr size_t MAX_DRAW_BURST = 8192;
+} // Anonymous namespace
+
+void Scheduler::RecordDraw(const BurstDrawParams& draw) {
+    if (!draw_burst.empty() && draw_burst_indexed != draw.indexed) {
+        FlushDrawBurst();
+    }
+    draw_burst.push_back(draw);
+    draw_burst_indexed = draw.indexed;
+    stats.draw_burst_draws.fetch_add(1, std::memory_order_relaxed);
+    // Bound the packet so a pathological run of identical-state draws cannot pile up an
+    // unbounded draw-burst vector before something else flushes it.
+    if (draw_burst.size() >= MAX_DRAW_BURST) {
+        FlushDrawBurst();
+    }
+}
+
+void Scheduler::FlushDrawBurst() {
+    if (draw_burst.empty()) {
+        return;
+    }
+    std::vector<BurstDrawParams> burst = std::move(draw_burst);
+    draw_burst.clear();
+    const bool indexed = draw_burst_indexed;
+    auto run = [draws = std::move(burst), indexed](vk::CommandBuffer cmdbuf) {
+        for (const BurstDrawParams& draw : draws) {
+            if (indexed) {
+                cmdbuf.DrawIndexed(draw.num_vertices, draw.num_instances, draw.first_index,
+                                   draw.base_vertex, draw.base_instance);
+            } else {
+                cmdbuf.Draw(draw.num_vertices, draw.num_instances, draw.base_vertex,
+                            draw.base_instance);
+            }
+        }
+    };
+    if (chunk->Record(run)) {
+        stats.draw_burst_groups.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        DispatchWork();
+        (void)chunk->Record(run);
+    }
+}
 
 u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     // When flushing, we only send data to the worker thread; no waiting is necessary.
@@ -128,6 +189,10 @@ void Scheduler::WaitSerial(u64 serial) {
 }
 
 void Scheduler::DispatchWork() {
+    // Nothing pending may be stranded outside the chunk that is about to be handed over: fold
+    // the open draw burst into it first. FlushDrawBurst re-enters DispatchWork only after it has
+    // emptied the packet, so this cannot recurse past one level.
+    FlushDrawBurst();
     if (chunk && !chunk->Empty()) {
         {
             std::scoped_lock ql{queue_mutex};
@@ -164,6 +229,18 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, bool general_l
         render_area.height == state.render_area.height) {
         return;
     }
+    // Partial-clear variants (renderer_clear_loadop_partial): an already-open clear-variant of
+    // this framebuffer has every attachment fully defined at begin (cleared or loaded), which is
+    // exactly the attachment state the requested loading pass would establish. Reusing the open
+    // pass therefore skips an end/store/load/begin round trip without changing what any draw
+    // reads or writes; only the layout family must match the request.
+    if (Settings::values.renderer_clear_loadop_partial.GetValue() && state.renderpass_is_clear &&
+        framebuffer_handle == state.framebuffer &&
+        state.general_layout == general_layout && state.feedback_layout == feedback_layout &&
+        render_area.width == state.render_area.width &&
+        render_area.height == state.render_area.height) {
+        return;
+    }
     EndRenderPass();
     state.renderpass = renderpass;
     state.framebuffer = framebuffer_handle;
@@ -174,6 +251,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, bool general_l
     state.feedback_layout = feedback_layout;
     current_pass_slot = std::make_shared<std::atomic<VkRenderPass>>(renderpass);
     ++render_pass_serial;
+    stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
 
     // Log render pass begin
     if (GPU::Logging::IsActive() &&
@@ -203,9 +281,13 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, bool general_l
 }
 
 bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
-                                      std::span<const VkClearValue> clear_values) {
-    const VkRenderPass renderpass = framebuffer->ClearRenderPass();
+                                       std::span<const VkClearValue> clear_values,
+                                       VkRenderPass forced_variant) {
+    const VkRenderPass renderpass = forced_variant != VK_NULL_HANDLE
+                                        ? forced_variant
+                                        : framebuffer->ClearRenderPass();
     if (renderpass == VK_NULL_HANDLE || renderpass == framebuffer->RenderPass()) {
+        stats.clear_loadop_misses.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
     const VkFramebuffer framebuffer_handle = framebuffer->Handle();
@@ -213,9 +295,18 @@ bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
     if (renderpass == state.renderpass && framebuffer_handle == state.framebuffer) {
         // Already open: the clear-values of a begin that happened before this call do not describe
         // what the guest is asking for now, so the caller has to clear explicitly.
+        stats.clear_loadop_misses.fetch_add(1, std::memory_order_relaxed);
         return false;
     }
-    EndRenderPass(framebuffer, true);
+    // Only a pass that defines every attachment at begin (the full clear variants) may carry
+    // next_is_clear into store elision. Partial clear-aspect variants define just the masked
+    // aspects and LOAD the rest; eliding the previous pass's store against those would drop a
+    // write the very next pass loads back. Store elision is enabled by the full-clear call
+    // below; partial clears keep the storing variant.
+    const bool full_clear = renderpass == framebuffer->ClearRenderPass() ||
+                            renderpass == framebuffer->FeedbackClearRenderPass();
+    stats.clear_loadop_hits.fetch_add(1, std::memory_order_relaxed);
+    EndRenderPass(framebuffer, full_clear);
     state.renderpass = renderpass;
     state.framebuffer = framebuffer_handle;
     state.render_area = render_area;
@@ -225,6 +316,7 @@ bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
     state.feedback_layout = false;
     current_pass_slot = std::make_shared<std::atomic<VkRenderPass>>(renderpass);
     ++render_pass_serial;
+    stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
 
     std::array<VkClearValue, 9> values{};
     const size_t count = std::min<size_t>(clear_values.size(), values.size());
@@ -252,7 +344,10 @@ bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
     return true;
 }
 
-void Scheduler::RequestOutsideRenderPassOperationContext() {
+void Scheduler::RequestOutsideRenderPassOperationContext(TileFlowBreak reason) {
+    if (state.renderpass != VK_NULL_HANDLE) {
+        stats.AddBreak(reason);
+    }
     EndRenderPass();
 }
 
@@ -289,6 +384,49 @@ bool Scheduler::UpdateRescaling(bool is_rescaling) {
     state.rescaling_defined = true;
     state.is_rescaling = is_rescaling;
     return true;
+}
+
+bool Scheduler::UpdateRescalingWords(std::span<const u32, 6> words, bool same_pipeline_bound) {
+    // Push constants are only known-persisted across a pipeline bind when the layout family does
+    // not change, so dedup only when the same pipeline stays bound. A new command buffer starts
+    // with undefined push constants, and InvalidateState drops the cache there.
+    if (same_pipeline_bound && rescaling_words_defined &&
+        std::ranges::equal(words, last_rescaling_words)) {
+        return false;
+    }
+    std::ranges::copy(words, last_rescaling_words.begin());
+    rescaling_words_defined = true;
+    return true;
+}
+
+bool Scheduler::CanSkipDescriptorBind(const GraphicsPipeline* pipeline, const void* data,
+                                      size_t byte_size) {
+    // A set belongs to the last bind actually recorded into the command stream. The single-entry
+    // cache is sound because every event that can rebind set 0 behind our back also bumps
+    // render_pass_serial first: EndRenderPass (present filters', compute passes'), InvalidateState
+    // (new command buffer, blit rebinds). A serial mismatch therefore forces a real bind, and
+    // within one pass only these draw-path binds can change the graphics bind point.
+    if (pipeline == nullptr || data == nullptr) {
+        return false;
+    }
+    if (byte_size == 0 || byte_size > MAX_DEDUP_DESCRIPTOR_BYTES) {
+        last_descriptor_pipeline = nullptr;
+        last_descriptor_bytes = 0;
+        return false;
+    }
+    if (last_descriptor_pipeline == pipeline &&
+        last_descriptor_serial == render_pass_serial &&
+        last_descriptor_bytes == byte_size &&
+        std::memcmp(last_descriptor_data.data(), data, byte_size) == 0) {
+        // The identical set is already bound in stream; keep the cache untouched.
+        return true;
+    }
+    // Remember what is about to be bound so a later draw with the same payload can skip.
+    std::memcpy(last_descriptor_data.data(), data, byte_size);
+    last_descriptor_pipeline = pipeline;
+    last_descriptor_bytes = byte_size;
+    last_descriptor_serial = render_pass_serial;
+    return false;
 }
 
 void Scheduler::WorkerThread(std::stop_token stop_token) {
@@ -493,6 +631,9 @@ void Scheduler::InvalidateState() {
     ++render_pass_serial;
     state.graphics_pipeline = nullptr;
     state.rescaling_defined = false;
+    rescaling_words_defined = false;
+    last_descriptor_pipeline = nullptr;
+    last_descriptor_bytes = 0;
     state_tracker.InvalidateCommandBufferState();
 }
 
@@ -513,13 +654,23 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
         // load, or an unknown next use) keeps the storing variant the slot already holds.
         if (current_pass_slot && next_is_clear && next_framebuffer && state.framebuffer_ptr &&
             Settings::values.renderer_store_elision.GetValue()) {
-            const u16 mask = StoreElideMask(*state.framebuffer_ptr, *next_framebuffer);
+            // The elide variant re-derives load ops from state.renderpass_is_clear: a full clear
+            // or a plain load pass keep their load semantics, but a partial clear-aspect pass
+            // would silently become a full clear (uncleared slots carry zero clear values).
+            const bool safe_open_pass =
+                !state.renderpass_is_clear ||
+                state.renderpass == state.framebuffer_ptr->ClearRenderPass(state.general_layout) ||
+                state.renderpass == state.framebuffer_ptr->FeedbackClearRenderPass();
+            const u16 mask = safe_open_pass
+                                 ? StoreElideMask(*state.framebuffer_ptr, *next_framebuffer)
+                                 : u16{0};
             if (mask != 0) {
                 current_pass_slot->store(
                     state.framebuffer_ptr->RenderPassStoreElide(mask, state.general_layout,
                                                                 state.feedback_layout,
                                                                 state.renderpass_is_clear),
                     std::memory_order_release);
+                stats.AddStoreElide(static_cast<u32>(std::popcount(mask)));
             }
         }
 

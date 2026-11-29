@@ -155,12 +155,12 @@ VkBufferView Buffer::View(u32 offset, u32 size, VideoCore::Surface::PixelFormat 
 class QuadIndexBuffer {
 public:
     QuadIndexBuffer(const Device& device_, MemoryAllocator& memory_allocator_,
-                    Scheduler& scheduler_, StagingBufferPool& staging_pool_)
+                    Scheduler& scheduler_, StagingBufferPool& staging_pool_,
+                    BufferCacheRuntime* owner_ = nullptr)
         : device{device_}, memory_allocator{memory_allocator_}, scheduler{scheduler_},
-          staging_pool{staging_pool_} {}
+          staging_pool{staging_pool_}, owner{owner_} {}
 
     virtual ~QuadIndexBuffer() = default;
-
     void UpdateBuffer(u32 num_indices_) {
         if (num_indices_ <= num_indices) {
             return;
@@ -210,7 +210,7 @@ public:
         }
 
         if (!host_visible) {
-            scheduler.RequestOutsideRenderPassOperationContext();
+            scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
             scheduler.Record([src_buffer = staging.buffer, src_offset = staging.offset,
                               dst_buffer = *buffer, size_bytes](vk::CommandBuffer cmdbuf) {
                 const VkBufferCopy copy{
@@ -243,9 +243,13 @@ public:
         const size_t sub_first_offset = static_cast<size_t>(first % 4) * GetQuadsNum(num_indices);
         const size_t offset =
             (sub_first_offset + GetQuadsNum(first)) * 6ULL * BytesPerIndex(index_type);
-        scheduler.Record([buffer_ = *buffer, index_type_, offset](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindIndexBuffer(buffer_, offset, index_type_);
-        });
+        if (owner) {
+            owner->RecordIndexBind(*buffer, offset, index_type_);
+        } else {
+            scheduler.Record([buffer_ = *buffer, index_type_, offset](vk::CommandBuffer cmdbuf) {
+                cmdbuf.BindIndexBuffer(buffer_, offset, index_type_);
+            });
+        }
     }
 
 protected:
@@ -262,13 +266,16 @@ protected:
     MemoryCommit memory_commit{};
     VkIndexType index_type{};
     u32 num_indices = 0;
+    /// Null when standalone; set so quad binds share the runtime's index-bind dedup.
+    BufferCacheRuntime* owner = nullptr;
 };
 
 class QuadArrayIndexBuffer : public QuadIndexBuffer {
 public:
     QuadArrayIndexBuffer(const Device& device_, MemoryAllocator& memory_allocator_,
-                         Scheduler& scheduler_, StagingBufferPool& staging_pool_)
-        : QuadIndexBuffer(device_, memory_allocator_, scheduler_, staging_pool_) {}
+                         Scheduler& scheduler_, StagingBufferPool& staging_pool_,
+                         BufferCacheRuntime* owner_ = nullptr)
+        : QuadIndexBuffer(device_, memory_allocator_, scheduler_, staging_pool_, owner_) {}
 
     ~QuadArrayIndexBuffer() = default;
 
@@ -307,8 +314,9 @@ private:
 class QuadStripIndexBuffer : public QuadIndexBuffer {
 public:
     QuadStripIndexBuffer(const Device& device_, MemoryAllocator& memory_allocator_,
-                         Scheduler& scheduler_, StagingBufferPool& staging_pool_)
-        : QuadIndexBuffer(device_, memory_allocator_, scheduler_, staging_pool_) {}
+                         Scheduler& scheduler_, StagingBufferPool& staging_pool_,
+                         BufferCacheRuntime* owner_ = nullptr)
+        : QuadIndexBuffer(device_, memory_allocator_, scheduler_, staging_pool_, owner_) {}
 
     ~QuadStripIndexBuffer() = default;
 
@@ -364,9 +372,11 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
                                                  compute_pass_descriptor_queue);
     }
     quad_array_index_buffer = std::make_shared<QuadArrayIndexBuffer>(device_, memory_allocator_,
-                                                                     scheduler_, staging_pool_);
+                                                                     scheduler_, staging_pool_,
+                                                                     this);
     quad_strip_index_buffer = std::make_shared<QuadStripIndexBuffer>(device_, memory_allocator_,
-                                                                     scheduler_, staging_pool_);
+                                                                     scheduler_, staging_pool_,
+                                                                     this);
 }
 
 StagingBufferRef BufferCacheRuntime::UploadStagingBuffer(size_t size) {
@@ -470,10 +480,18 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     const bool upload = src_buffer == staging_pool.StreamBuf() && can_reorder_upload;
     if (!upload) {
         pending_copy_barrier |= !barrier;
-        scheduler.RequestOutsideRenderPassOperationContext();
+        scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
     }
     copy_regions.fetch_add(copies.size(), std::memory_order_relaxed);
     copy_batches.fetch_add((copies.size() + 7) / 8, std::memory_order_relaxed);
+    // Destination scope for the copy's write barrier. Consumers of buffer data in this renderer
+    // are the graphics/compute/transfer stages and indirect draws; on Mali the scheduler's own
+    // upload-completion barrier already uses exactly this narrower mask, so non-upload copies
+    // match it instead of syncing every driver stream.
+    const VkPipelineStageFlags write_dst_stage =
+        device.IsMali() ? (vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER |
+                           VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT)
+                        : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     for (size_t i = 0; i < copies.size(); i += 8) {
         std::array<VkBufferCopy, 8> q{};
         const size_t n = std::min(q.size(), copies.size() - i);
@@ -487,15 +505,16 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
         } else {
             const bool first = barrier && i == 0;
             const bool last = barrier && i + n == copies.size();
-            scheduler.Record([src_buffer, dst_buffer, q, n, first, last](vk::CommandBuffer cmdbuf) {
+            scheduler.Record([src_buffer, dst_buffer, q, n, first, last, write_dst_stage](
+                                 vk::CommandBuffer cmdbuf) {
                 if (first) {
                     cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
                                            VK_PIPELINE_STAGE_TRANSFER_BIT, 0, READ_BARRIER);
                 }
                 cmdbuf.CopyBuffer(src_buffer, dst_buffer, std::span{q}.first(n));
                 if (last) {
-                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                           VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
+                    cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, write_dst_stage, 0,
+                                           WRITE_BARRIER);
                 }
             });
         }
@@ -509,7 +528,7 @@ void BufferCacheRuntime::PreCopyBarrier() {
         .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
     };
-    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
     scheduler.Record([](vk::CommandBuffer cmdbuf) {
         cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                0, READ_BARRIER);
@@ -530,10 +549,14 @@ void BufferCacheRuntime::PostCopyBarrier() {
         .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
     };
     // Transfer stages are not legal in an in-render-pass pipeline barrier (VUID 07892).
-    scheduler.RequestOutsideRenderPassOperationContext();
-    scheduler.Record([](vk::CommandBuffer cmdbuf) {
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
+    // Same destination scope as the CopyBuffer write barrier (see above).
+    const VkPipelineStageFlags write_dst_stage =
+        device.IsMali() ? (vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER |
+                           VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT)
+                        : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    scheduler.Record([write_dst_stage](vk::CommandBuffer cmdbuf) {
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, write_dst_stage, 0, WRITE_BARRIER);
     });
 }
 
@@ -554,7 +577,7 @@ void BufferCacheRuntime::ClearBuffer(VkBuffer dest_buffer, u32 offset, size_t si
         .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
     };
 
-    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
     scheduler.Record([dest_buffer, offset, size, value](vk::CommandBuffer cmdbuf) {
         cmdbuf.PipelineBarrier(vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                0, READ_BARRIER);
@@ -590,17 +613,30 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
         ReserveNullBuffer();
         vk_buffer = *null_buffer;
     }
-    scheduler.Record([vk_buffer, vk_offset, vk_index_type](vk::CommandBuffer cmdbuf) {
-        cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
-    });
+    RecordIndexBind(vk_buffer, vk_offset, vk_index_type);
+}
+
+void BufferCacheRuntime::RecordIndexBind(VkBuffer vk_buffer, VkDeviceSize vk_offset,
+                                         VkIndexType vk_index_type) {
+    // Skip the driver bind when it would rebind exactly what is already bound. The render-pass
+    // serial epoch guards against stale assumptions across command-boundary rebinds.
+    const u64 epoch = scheduler.RenderPassSerial();
+    if (epoch != last_index_bind_epoch || vk_buffer != last_bound_index_buffer ||
+        vk_offset != last_bound_index_offset || vk_index_type != last_bound_index_type) {
+        last_index_bind_epoch = epoch;
+        last_bound_index_buffer = vk_buffer;
+        last_bound_index_offset = vk_offset;
+        last_bound_index_type = vk_index_type;
+        scheduler.Record([vk_buffer, vk_offset, vk_index_type](vk::CommandBuffer cmdbuf) {
+            cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
+        });
+    }
 }
 
 void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count) {
     if (count == 0) {
         ReserveNullBuffer();
-        scheduler.Record([this](vk::CommandBuffer cmdbuf) {
-            cmdbuf.BindIndexBuffer(*null_buffer, 0, VK_INDEX_TYPE_UINT32);
-        });
+        RecordIndexBind(*null_buffer, 0, VK_INDEX_TYPE_UINT32);
         return;
     }
 
@@ -736,7 +772,7 @@ vk::Buffer BufferCacheRuntime::CreateNullBuffer() {
         ret.SetObjectNameEXT("Null buffer");
     }
 
-    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
     scheduler.Record([buffer = *ret](vk::CommandBuffer cmdbuf) {
         static constexpr VkMemoryBarrier WRITE_BARRIER{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,

@@ -3,6 +3,8 @@
 
 package org.yuzu.yuzu_emu.fragments
 
+import org.yuzu.yuzu_emu.utils.SakuraDialogs
+
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -305,6 +307,17 @@ class HomeSettingsFragment : Fragment() {
             )
             add(
                 HomeSetting(
+                    R.string.storage_cleanup,
+                    R.string.storage_cleanup_description,
+                    R.drawable.ic_delete,
+                    {
+                        StorageCleanupDialogFragment.newInstance()
+                            .show(parentFragmentManager, StorageCleanupDialogFragment.TAG)
+                    }
+                )
+            )
+            add(
+                HomeSetting(
                     R.string.verify_installed_content,
                     R.string.verify_installed_content_description,
                     R.drawable.ic_check_circle,
@@ -428,7 +441,7 @@ class HomeSettingsFragment : Fragment() {
             getString(R.string.performance_preset_max),
             getString(R.string.performance_preset_balanced)
         )
-        MaterialAlertDialogBuilder(requireContext())
+        SakuraDialogs.builder(requireContext())
             .setTitle(R.string.performance_preset_title)
             .setItems(choices) { _, which -> applyPerformancePreset(maximum = which == 0) }
             .setNegativeButton(R.string.cancel, null)

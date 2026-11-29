@@ -3,6 +3,8 @@
 
 package org.yuzu.yuzu_emu.fragments
 
+import org.yuzu.yuzu_emu.utils.SakuraDialogs
+
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
@@ -200,7 +202,7 @@ class GamePropertiesFragment : Fragment() {
         minutesInput.setText(minutes.toString())
         secondsInput.setText(seconds.toString())
 
-        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(requireContext())
+        val dialog = SakuraDialogs.builder(requireContext())
             .setTitle(R.string.edit_playtime)
             .setView(dialogView)
             .setPositiveButton(android.R.string.ok, null)
@@ -480,6 +482,41 @@ class GamePropertiesFragment : Fragment() {
                         )
                     )
                 }
+                val precompileMarker = File(
+                    DirectoryInitialization.userDirectory +
+                        "/cache/shader/" + args.game.settingsName.lowercase(),
+                    "precompile_all.once"
+                )
+                add(
+                    SubmenuProperty(
+                        R.string.precompile_shaders,
+                        R.string.precompile_shaders_description,
+                        R.drawable.ic_m3_apps,
+                        details = {
+                            if (precompileMarker.exists()) {
+                                getString(R.string.precompile_shaders_enabled)
+                            } else {
+                                getString(R.string.precompile_shaders_disabled)
+                            }
+                        },
+                        action = {
+                            runCatching {
+                                if (!precompileMarker.exists()) {
+                                    precompileMarker.parentFile?.mkdirs()
+                                    precompileMarker.writeText("1")
+                                } else {
+                                    precompileMarker.delete()
+                                }
+                            }
+                            Toast.makeText(
+                                YuzuApplication.appContext,
+                                R.string.precompile_shaders_running,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            homeViewModel.reloadPropertiesList(true)
+                        }
+                    )
+                )
                 add(
                     InstallableProperty(
                         R.string.share_shader_cache,
@@ -790,7 +827,7 @@ class GamePropertiesFragment : Fragment() {
             return@registerForActivityResult
         }
 
-        MaterialAlertDialogBuilder(requireContext())
+        SakuraDialogs.builder(requireContext())
             .setTitle(R.string.community_config_import_title)
             .setMessage(
                 getString(
@@ -851,7 +888,7 @@ class GamePropertiesFragment : Fragment() {
 
     private fun restoreConfigBackup() {
         val backup = latestConfigBackup() ?: return
-        MaterialAlertDialogBuilder(requireContext())
+        SakuraDialogs.builder(requireContext())
             .setTitle(R.string.restore_config_backup)
             .setMessage(R.string.restore_config_backup_warning)
             .setNegativeButton(android.R.string.cancel, null)
