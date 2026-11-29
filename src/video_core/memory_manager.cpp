@@ -9,6 +9,7 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/logging.h"
+#include "common/settings.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_page_table.h"
 #include "core/hle/kernel/k_process.h"
@@ -112,6 +113,7 @@ template <MemoryManager::EntryType entry_type>
 GPUVAddr MemoryManager::PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size,
                                     PTEKind kind) {
     [[maybe_unused]] u64 remaining_size{size};
+    InvalidateGpuTlb();
     if constexpr (entry_type == EntryType::Mapped) {
         page_table.ReserveRange(gpu_addr, size);
     }
@@ -138,6 +140,7 @@ template <MemoryManager::EntryType entry_type>
 GPUVAddr MemoryManager::BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr,
                                        size_t size, PTEKind kind) {
     [[maybe_unused]] u64 remaining_size{size};
+    InvalidateGpuTlb();
     for (u64 offset{}; offset < size; offset += big_page_size) {
         const GPUVAddr current_gpu_addr = gpu_addr + offset;
         [[maybe_unused]] const auto current_entry_type = GetEntry<true>(current_gpu_addr);
@@ -212,6 +215,39 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
 }
 
 std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
+    if (!IsWithinGPUAddressRange(gpu_addr)) [[unlikely]] {
+        return std::nullopt;
+    }
+    // Tiny translation TLB (renderer_fast_tlb): vertex/UBO/texture validation bursts translate
+    // the same small set of GPU pages repeatedly, and each miss is a multi-level page-table
+    // walk. Only page-start-aligned big-page mappings are cached, so a hit reproduces the
+    // big-page translation exactly (base + offset within the big page); anything else — small
+    // pages, non-continuous big pages — is never cached and always takes the table walk.
+    // Every mapping mutation funnels through PageTableOp/BigPageTableOp, which invalidate the
+    // whole cache. Entries are 16-byte atomics so a reader never pairs a page key with a base
+    // written by a different mapping generation.
+    if (Settings::values.renderer_fast_tlb.GetValue()) [[likely]] {
+        const u64 gpu_page{gpu_addr >> big_page_bits};
+        const size_t index{static_cast<size_t>(gpu_page) & (kTlbEntries - 1)};
+        const TlbEntry entry{tlb_entries[index].load(std::memory_order_relaxed)};
+        if (entry.valid != 0 && entry.page_key == gpu_page) {
+            return DAddr{static_cast<DAddr>(entry.base_units) << cpu_page_bits} +
+                   static_cast<DAddr>(gpu_addr & big_page_mask);
+        }
+        const GPUVAddr page_start{gpu_page << big_page_bits};
+        const auto page_base{GpuToCpuAddressImpl(page_start)};
+        if (!page_base || (*page_base & big_page_mask) != 0) {
+            return GpuToCpuAddressImpl(gpu_addr);
+        }
+        tlb_entries[index].store(
+            TlbEntry{gpu_page, static_cast<u32>(*page_base >> cpu_page_bits), 1},
+            std::memory_order_relaxed);
+        return *page_base + static_cast<DAddr>(gpu_addr & big_page_mask);
+    }
+    return GpuToCpuAddressImpl(gpu_addr);
+}
+
+std::optional<DAddr> MemoryManager::GpuToCpuAddressImpl(GPUVAddr gpu_addr) const {
     if (!IsWithinGPUAddressRange(gpu_addr)) [[unlikely]] {
         return std::nullopt;
     }

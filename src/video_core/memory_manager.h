@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <map>
 #include <mutex>
@@ -161,6 +162,22 @@ public:
     u8* GetSpan(const GPUVAddr src_addr, const std::size_t size);
 
 private:
+    /// Tiny translation TLB (see GpuToCpuAddress). 16-byte entries so std::atomic<T> never tears
+    /// a page key away from its base on concurrent read/invalidate.
+    struct TlbEntry {
+        u64 page_key{};
+        u32 base_units{}; ///< Device base >> cpu_page_bits
+        u32 valid{};
+    };
+    static constexpr size_t kTlbEntries = 4;
+    void InvalidateGpuTlb() const noexcept {
+        for (auto& slot : tlb_entries) {
+            slot.store(TlbEntry{}, std::memory_order_relaxed);
+        }
+    }
+    std::optional<DAddr> GpuToCpuAddressImpl(GPUVAddr gpu_addr) const;
+    mutable std::array<std::atomic<TlbEntry>, kTlbEntries> tlb_entries{};
+
     template <bool is_big_pages, typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
     inline void MemoryOperation(GPUVAddr gpu_src_addr, std::size_t size, FuncMapped&& func_mapped,
                                 FuncReserved&& func_reserved, FuncUnmapped&& func_unmapped) const;
