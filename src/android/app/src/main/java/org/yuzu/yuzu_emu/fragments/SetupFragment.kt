@@ -346,7 +346,7 @@ class SetupFragment : Fragment() {
         _binding = null
     }
 
-    private val checkForButtonState: () -> Unit = {
+    private val checkForButtonState: () -> Unit = checkForButtonState@{
         // After activity recreation the callback may not be re-registered yet, or the view
         // binding may already be torn down; bail out instead of crashing.
         val callback = pageButtonCallback ?: return@checkForButtonState
@@ -354,14 +354,14 @@ class SetupFragment : Fragment() {
         val page = pages[currentBinding.viewPager2.currentItem]
         page.pageButtons?.forEach {
             if (it.buttonState() == ButtonState.BUTTON_ACTION_COMPLETE) {
-                pageButtonCallback.onStepCompleted(
+                callback.onStepCompleted(
                     it.titleId,
                     pageFullyCompleted = false
                 )
             }
 
             if (page.pageSteps() == PageState.COMPLETE) {
-                pageButtonCallback.onStepCompleted(0, pageFullyCompleted = true)
+                callback.onStepCompleted(0, pageFullyCompleted = true)
             }
         }
     }

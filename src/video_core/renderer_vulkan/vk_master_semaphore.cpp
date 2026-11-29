@@ -155,7 +155,9 @@ VkResult MasterSemaphore::SubmitQueueTimeline(vk::CommandBuffer& cmdbuf,
                 .deviceMask = 0,
             },
         }};
-        const auto& cmdbuffer_infos = submit_upload ? dual_cmdbuffer_infos : single_cmdbuffer_infos;
+        const std::span<const VkCommandBufferSubmitInfo> cmdbuffer_infos{
+            submit_upload ? dual_cmdbuffer_infos.data() : single_cmdbuffer_infos.data(),
+            submit_upload ? 2U : 1U};
 
         std::array<VkSemaphoreSubmitInfo, 2> signal_infos{{
             {
@@ -274,7 +276,9 @@ VkResult MasterSemaphore::SubmitQueueFence(vk::CommandBuffer& cmdbuf,
                 .deviceMask = 0,
             },
         }};
-        const auto& cmdbuffer_infos = submit_upload ? dual_cmdbuffer_infos : single_cmdbuffer_infos;
+        const std::span<const VkCommandBufferSubmitInfo> cmdbuffer_infos{
+            submit_upload ? dual_cmdbuffer_infos.data() : single_cmdbuffer_infos.data(),
+            submit_upload ? 2U : 1U};
 
         const u32 num_signal_semaphores = signal_semaphore ? 1 : 0;
         const VkSemaphoreSubmitInfo signal_info{
