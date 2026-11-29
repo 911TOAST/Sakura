@@ -475,6 +475,14 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     // the ARM proprietary driver and a swapchain-capable presentation path.
     malikan_mode = is_mali && !is_panvk && requested_malikan_mode;
 
+    // The Malikan profile forces the Maxwell-state bypass the same way it forces dynamic vertex
+    // input: the bypass is self-guarding per draw (vk_pipeline_cache.cpp re-derives whenever a
+    // watched register is dirty), and steady-state draws on Mali tilers are exactly where the
+    // per-draw key re-derivation costs the most.
+    if (malikan_mode && !Settings::values.renderer_maxwell_bypass.GetValue()) {
+        Settings::values.renderer_maxwell_bypass.SetValue(true);
+    }
+
     if (is_mali && !is_suitable && !is_panvk && requested_malikan_mode) {
         LOG_WARNING(Render_Vulkan,
                     "Mali driver does not meet full Vulkan suitability; enabling Malikan fast "

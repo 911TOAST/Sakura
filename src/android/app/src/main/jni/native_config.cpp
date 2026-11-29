@@ -3,6 +3,7 @@
 
 #include <string>
 #include <exception>
+#include <mutex>
 
 #include <jni.h>
 
@@ -19,6 +20,17 @@
 
 std::unique_ptr<AndroidConfig> global_config;
 std::unique_ptr<AndroidConfig> per_game_config;
+
+// SimpleIni's Save/Load is not thread-safe and the auto-tuner saves from Dispatchers.Default
+// while the UI thread touches the same config objects, so every config lifecycle / save / load
+// entry point below takes this mutex.
+static std::mutex config_mutex;
+
+// The per-game config object is unloaded right after boot (its values stay live as per-game
+// overrides in Settings::values), so remember the scope the running game was booted with to
+// allow saving tuned values back into the game's own INI later.
+static bool booted_with_per_game_config = false;
+static std::string booted_per_game_config_name;
 
 template <typename T>
 Settings::Setting<T>* getSetting(JNIEnv* env, jstring jkey) {
@@ -58,34 +70,49 @@ Settings::BasicSetting* getBasicSetting(JNIEnv* env, jstring jkey) {
 extern "C" {
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_initializeGlobalConfig(JNIEnv* env, jobject obj) {
+    std::scoped_lock lock{config_mutex};
     global_config = std::make_unique<AndroidConfig>();
     FrontendCommon::GenerateSettings();
 }
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_unloadGlobalConfig(JNIEnv* env, jobject obj) {
+    std::scoped_lock lock{config_mutex};
     global_config.reset();
 }
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_reloadGlobalConfig(JNIEnv* env, jobject obj) {
+    std::scoped_lock lock{config_mutex};
+    // A per-game settings session can leave overrides in Settings::values with use_global=false.
+    // Clear them (and the boot-scope marker) before reloading the global file, but only while no
+    // game is running: during emulation the overrides ARE the running configuration.
+    if (!EmulationSession::GetInstance().IsRunning()) {
+        Settings::RestoreGlobalState(false);
+        booted_with_per_game_config = false;
+    }
     global_config->AndroidConfig::ReloadAllValues();
 }
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_saveGlobalConfig(JNIEnv* env, jobject obj) {
+    std::scoped_lock lock{config_mutex};
     global_config->AndroidConfig::SaveAllValues();
 }
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_saveWallpaperConfig(JNIEnv* env, jobject obj) {
+    std::scoped_lock lock{config_mutex};
     return global_config && global_config->SaveWallpaperValues();
 }
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_initializePerGameConfig(JNIEnv* env, jobject obj,
                                                                         jstring jprogramId,
                                                                         jstring jfileName) {
+    std::scoped_lock lock{config_mutex};
     auto program_id = EmulationSession::GetProgramId(env, jprogramId);
     auto file_name = Common::Android::GetJString(env, jfileName);
     const auto config_file_name = program_id == 0 ? file_name : fmt::format("{:016X}", program_id);
     per_game_config =
         std::make_unique<AndroidConfig>(config_file_name, Config::ConfigType::PerGameConfig);
+    booted_with_per_game_config = true;
+    booted_per_game_config_name = config_file_name;
 }
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_isPerGameConfigLoaded(JNIEnv* env,
@@ -94,11 +121,36 @@ jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_isPerGameConfigLoaded(JNIEnv
 }
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_savePerGameConfig(JNIEnv* env, jobject obj) {
+    std::scoped_lock lock{config_mutex};
     per_game_config->AndroidConfig::SaveAllValues();
 }
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_unloadPerGameConfig(JNIEnv* env, jobject obj) {
+    std::scoped_lock lock{config_mutex};
+    // No Settings::RestoreGlobalState() here: boot loads the custom config and unloads it
+    // immediately while keeping the overrides live, so restoring in this handler would wipe
+    // every per-game setting before the game even starts. The overrides are restored by
+    // reloadGlobalConfig once no game is running.
     per_game_config.reset();
+}
+
+jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_wasBootedWithPerGameConfig(JNIEnv* env,
+                                                                               jobject obj) {
+    std::scoped_lock lock{config_mutex};
+    return booted_with_per_game_config;
+}
+
+jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_saveBootedPerGameConfig(JNIEnv* env,
+                                                                            jobject obj) {
+    std::scoped_lock lock{config_mutex};
+    if (!booted_with_per_game_config) {
+        return false;
+    }
+    // Skip the read pass: re-reading the INI would clobber the live per-game overrides the
+    // tuner just applied, so only write the current in-memory values back to disk.
+    AndroidConfig config(booted_per_game_config_name, Config::ConfigType::PerGameConfig, false);
+    config.AndroidConfig::SaveAllValues();
+    return true;
 }
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getBoolean(JNIEnv* env, jobject obj,
@@ -119,22 +171,47 @@ void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setBoolean(JNIEnv* env, jobject 
     setting->SetValue(static_cast<bool>(value));
 }
 
+// use_docked_mode is a SwitchableSetting<ConsoleMode>, so the generic bool bridge above must not
+// touch it: static_cast-ing its BasicSetting* to Setting<bool> and writing a 1-byte jboolean
+// through it only covers one byte of the 4-byte enum value.
+jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getUseDockedMode(JNIEnv* env, jobject obj,
+                                                                     jboolean needGlobal) {
+    return Settings::values.use_docked_mode.GetValue(static_cast<bool>(needGlobal)) ==
+           Settings::ConsoleMode::Docked;
+}
+
+void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setUseDockedMode(JNIEnv* env, jobject obj,
+                                                                 jboolean value) {
+    Settings::values.use_docked_mode.SetValue(
+        static_cast<bool>(value) ? Settings::ConsoleMode::Docked
+                                 : Settings::ConsoleMode::Handheld);
+}
+
 jbyte Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getByte(JNIEnv* env, jobject obj, jstring jkey,
                                                          jboolean needGlobal) {
-    auto setting = getSetting<u8>(env, jkey);
+    auto setting = getBasicSetting(env, jkey);
     if (setting == nullptr) {
         return -1;
     }
-    return setting->GetValue(static_cast<bool>(needGlobal));
+    // Route through the string form: some byte-exposed settings (gpu_log_level) are u32 enums
+    // in C++, so a static_cast to Setting<u8> would read one byte of a four-byte value.
+    try {
+        const auto value = needGlobal ? setting->ToStringGlobal() : setting->ToString();
+        return static_cast<jbyte>(std::stoi(value));
+    } catch (const std::exception& error) {
+        LOG_ERROR(Frontend, "[Android Native] Setting is not an integer - {} ({})",
+                  Common::Android::GetJString(env, jkey), error.what());
+        return -1;
+    }
 }
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setByte(JNIEnv* env, jobject obj, jstring jkey,
                                                         jbyte value) {
-    auto setting = getSetting<u8>(env, jkey);
+    auto setting = getBasicSetting(env, jkey);
     if (setting == nullptr) {
         return;
     }
-    setting->SetValue(value);
+    setting->LoadString(std::to_string(static_cast<int>(value)));
 }
 
 jshort Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getShort(JNIEnv* env, jobject obj, jstring jkey,

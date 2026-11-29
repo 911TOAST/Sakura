@@ -76,6 +76,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import org.yuzu.yuzu_emu.HomeNavigationDirections
 import org.yuzu.yuzu_emu.NativeLibrary
 import org.yuzu.yuzu_emu.R
@@ -1765,8 +1766,13 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     // The runnable can fire while the fragment is detached; every
                     // context access below must go through this captured value.
                     val ctx = context ?: return@lambda
+                    // Sampling touches /proc, broadcasts, ActivityManager and native config,
+                    // none of which belong on the main thread. Collect everything on a
+                    // background thread and post only the final string back.
+                    lifecycleScope.launch(Dispatchers.IO) {
                     val needsGlobal = NativeConfig.isPerGameConfigLoaded()
                     sb.setLength(0)
+                    var sparklineCount = 0
 
                     val perfStats = NativeLibrary.getPerfStats()
                     val actualFps = perfStats[FPS]
@@ -1805,8 +1811,9 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
                     if (BooleanSetting.SHOW_APP_RAM_USAGE.getBoolean(needsGlobal)) {
                         if (sb.isNotEmpty()) sb.append(" | ")
+                        // statm reports pages; convert to MiB like the system RAM row.
                         val appRamUsage =
-                            File("/proc/self/statm").readLines()[0].split(' ')[1].toLong() * 4096 / 1000000
+                            File("/proc/self/statm").readLines()[0].split(' ')[1].toLong() * 4096L / 1048576L
                         sb.append(ctx.getString(R.string.process_ram, appRamUsage))
                     }
 
@@ -1827,9 +1834,10 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
                         val batteryTemp = getBatteryTemperature()
                         when (IntSetting.BAT_TEMPERATURE_UNIT.getInt(needsGlobal)) {
-                            0 -> sb.append(String.format("%.1f°C", batteryTemp))
+                            0 -> sb.append(String.format(Locale.US, "%.1f°C", batteryTemp))
                             1 -> sb.append(
                                 String.format(
+                                    Locale.US,
                                     "%.1f°F",
                                     celsiusToFahrenheit(batteryTemp)
                                 )
@@ -1850,7 +1858,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         val capacity = battery.getIntProperty(BATTERY_PROPERTY_CAPACITY)
                         val nowUAmps = battery.getIntProperty(BATTERY_PROPERTY_CURRENT_NOW)
 
-                        sb.append(String.format("%.1fA (%d%%)", nowUAmps / 1000000.0, capacity))
+                        sb.append(String.format(Locale.US, "%.1fA (%d%%)", nowUAmps / 1000000.0, capacity))
 
                         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
                         val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
@@ -1866,9 +1874,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     if (BooleanSetting.SHOW_SHADERS_BUILDING.getBoolean(needsGlobal) && shadersBuilding != 0) {
                         if (sb.isNotEmpty()) sb.append(" | ")
 
-                        val prefix = ctx.getString(R.string.shaders_prefix)
-                        val suffix = ctx.getString(R.string.shaders_suffix)
-                        sb.append(String.format("$prefix %d $suffix", shadersBuilding))
+                        sb.append(ctx.getString(R.string.shaders_building, shadersBuilding))
                     }
 
                     if (BooleanSetting.SHOW_FRAMETIME.getBoolean(needsGlobal)) {
@@ -1880,7 +1886,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                             sb.append("ms")
                         }
                         val cnt = NativeLibrary.fillFrametimeHistory(ftBuf)
-                        binding.frametimeSparkline.push(ftBuf, cnt)
+                        sparklineCount = cnt
                     }
 
                     if (sb.isNotEmpty()) sb.append(" | ")
@@ -1913,17 +1919,23 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     } else {
                         0
                     }
-                    if (background != lastOverlayBackground) {
-                        binding.showStatsOverlayText.setBackgroundResource(background)
-                        lastOverlayBackground = background
-                    }
-
                     // A TextView with new text re-measures and re-draws on the UI thread. Most
                     // stats tick over slowly, so skip the write when nothing changed.
                     val text = sb.toString()
-                    if (text != lastOverlayText) {
-                        binding.showStatsOverlayText.text = text
-                        lastOverlayText = text
+                    withContext(Dispatchers.Main) {
+                        if (!isAdded) return@withContext
+                        if (background != lastOverlayBackground) {
+                            binding.showStatsOverlayText.setBackgroundResource(background)
+                            lastOverlayBackground = background
+                        }
+                        if (sparklineCount > 0) {
+                            binding.frametimeSparkline.push(ftBuf, sparklineCount)
+                        }
+                        if (text != lastOverlayText) {
+                            binding.showStatsOverlayText.text = text
+                            lastOverlayText = text
+                        }
+                    }
                     }
                 }
                 perfStatsUpdateHandler.postDelayed(perfStatsRunnable!!, 800)
@@ -2791,19 +2803,28 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         private val socUpdateHandler = Handler(Looper.myLooper()!!)
     }
 
-    private fun startOverlayAutoHideTimer(seconds: Int) {
-        handler.removeCallbacksAndMessages(null)
-        val showInputOverlay = BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean()
-
-        handler.postDelayed({
-            if (showInputOverlay && isAdded && _binding != null) {
+    private var overlayAutoHideSeconds = 0
+    private val overlayAutoHideRunnable = Runnable {
+        if (overlayAutoHideSeconds > 0 && isAdded && _binding != null) {
+            if (BooleanSetting.SHOW_INPUT_OVERLAY.getBoolean()) {
                 if (overlayTouchActive) {
-                    startOverlayAutoHideTimer(seconds)
+                    startOverlayAutoHideTimer(overlayAutoHideSeconds)
                 } else {
                     autoHideOverlay()
                 }
             }
-        }, seconds * 1000L)
+        }
+    }
+
+    private fun startOverlayAutoHideTimer(seconds: Int) {
+        handler.removeCallbacks(overlayAutoHideRunnable)
+        overlayAutoHideSeconds = seconds
+        handler.postDelayed(overlayAutoHideRunnable, seconds * 1000L)
+    }
+
+    /** Cancels only the auto-hide timer; other handler messages are left alone. */
+    fun cancelOverlayAutoHide() {
+        handler.removeCallbacks(overlayAutoHideRunnable)
     }
 
     fun handleScreenTap(isLongTap: Boolean) {

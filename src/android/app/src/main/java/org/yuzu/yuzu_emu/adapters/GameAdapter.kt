@@ -356,22 +356,32 @@ class GameAdapter(private val activity: AppCompatActivity) :
         }
 
         fun onClick(game: Game, recompileGpu: Boolean = false) {
-            val gameExists = DocumentFile.fromSingleUri(
-                YuzuApplication.appContext,
-                game.path.toUri()
-            )?.exists() == true
+            // DocumentFile.exists() is a SAF binder call; run it on IO so the click
+            // listener never blocks the main thread.
+            activity.lifecycleScope.launch {
+                val gameExists = withContext(Dispatchers.IO) {
+                    DocumentFile.fromSingleUri(
+                        YuzuApplication.appContext,
+                        game.path.toUri()
+                    )?.exists() == true
+                }
 
-            if (!gameExists) {
-                Toast.makeText(
-                    YuzuApplication.appContext,
-                    R.string.loader_error_file_not_found,
-                    Toast.LENGTH_LONG
-                ).show()
+                if (!gameExists) {
+                    Toast.makeText(
+                        YuzuApplication.appContext,
+                        R.string.loader_error_file_not_found,
+                        Toast.LENGTH_LONG
+                    ).show()
 
-                ViewModelProvider(activity)[GamesViewModel::class.java].reloadGames(true)
-                return
+                    ViewModelProvider(activity)[GamesViewModel::class.java].reloadGames(true)
+                    return@launch
+                }
+
+                continueLaunch(game, recompileGpu)
             }
+        }
 
+        private fun continueLaunch(game: Game, recompileGpu: Boolean) {
             val launch: () -> Unit = {
                 // Physical confirmation on the way into the game: the launch transition starts on
                 // the next frame, so the tap needs its own feedback to feel answered.

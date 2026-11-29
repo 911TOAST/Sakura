@@ -156,6 +156,9 @@ struct GPU::Impl {
     [[nodiscard]] u64 GetTicks() const {
         u64 gpu_tick = system.CoreTiming().GetGPUTicks();
         if (!Settings::values.use_fast_gpu_time.GetValue()) {
+            // Note: the Android auto-tuner does not sweep the emulated GPU clock lever because
+            // this guard makes it a no-op unless use_fast_gpu_time is enabled, and that setting
+            // has no Android Kotlin binding.
             return gpu_tick;
         }
         const auto overclock = Settings::values.fast_gpu_time.GetValue();

@@ -307,7 +307,10 @@ class EmulationActivity : SakuraActivity(),
         CrashReporter.clearEmulationMarker(this)
         super.onDestroy()
         inputManager.unregisterInputDeviceListener(this)
-        stopForegroundService(this)
+        // Starting a foreground service from onDestroy can race backgrounding
+        // (ForegroundServiceStartNotAllowedException); never let it crash teardown.
+        runCatching { stopForegroundService(this) }
+            .onFailure { Log.error("[EmulationActivity] Failed to stop foreground service: ${it.message}") }
         NativeLibrary.playTimeManagerStop()
     }
 
@@ -811,28 +814,38 @@ class EmulationActivity : SakuraActivity(),
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private var pipReceiverRegistered = false
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     override fun onPictureInPictureModeChanged(
         isInPictureInPictureMode: Boolean,
         newConfig: Configuration
     ) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) {
-            IntentFilter().apply {
-                addAction(actionPause)
-                addAction(actionPlay)
-                addAction(actionMute)
-                addAction(actionUnmute)
-            }.also {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    registerReceiver(pictureInPictureReceiver, it, RECEIVER_EXPORTED)
-                } else {
-                    registerReceiver(pictureInPictureReceiver, it)
+            // The callback can fire again (e.g. on configuration changes); only register once.
+            if (!pipReceiverRegistered) {
+                pipReceiverRegistered = true
+                IntentFilter().apply {
+                    addAction(actionPause)
+                    addAction(actionPlay)
+                    addAction(actionMute)
+                    addAction(actionUnmute)
+                }.also {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        registerReceiver(pictureInPictureReceiver, it, RECEIVER_EXPORTED)
+                    } else {
+                        registerReceiver(pictureInPictureReceiver, it)
+                    }
                 }
             }
         } else {
-            try {
-                unregisterReceiver(pictureInPictureReceiver)
-            } catch (ignored: Exception) {
+            if (pipReceiverRegistered) {
+                pipReceiverRegistered = false
+                try {
+                    unregisterReceiver(pictureInPictureReceiver)
+                } catch (ignored: Exception) {
+                }
             }
             // Always resume audio, since there is no UI button
             if (BooleanSetting.AUDIO_MUTED.getBoolean()) {
@@ -853,7 +866,9 @@ class EmulationActivity : SakuraActivity(),
                     if (!emulationViewModel.drawerOpen.value &&
                         BooleanSetting.ENABLE_INPUT_OVERLAY_AUTO_HIDE.getBoolean() &&
                         !BooleanSetting.HIDE_OVERLAY_ON_CONTROLLER_INPUT.getBoolean()) {
-                        fragment.handler.removeCallbacksAndMessages(null)
+                        // Only cancel the auto-hide timer; wiping every pending message on the
+                        // fragment handler breaks unrelated callbacks.
+                        fragment.cancelOverlayAutoHide()
                         fragment.toggleOverlay(true)
                     }
                 }

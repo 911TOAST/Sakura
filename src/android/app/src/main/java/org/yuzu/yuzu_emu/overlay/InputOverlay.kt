@@ -69,6 +69,11 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
     private var touchStartY = 0f
     private var hasMoved = false
 
+    // Bumped whenever this view rewrites the overlay config, so a layout pass that carries
+    // no geometry change (changed == false) still re-applies freshly written controls once.
+    private var overlayConfigGeneration = 0
+    private var lastAppliedOverlayConfigGeneration = -1
+
     // Config flags touched on every motion event. Each read goes over JNI into
     // the native config, so they are snapshotted here and refreshed whenever
     // the controls are rebuilt (refreshControls), not per touch event.
@@ -153,15 +158,20 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
 
         windowInsets = rootWindowInsets
 
-        val overlayControlData = NativeConfig.getOverlayControlData()
-        if (overlayControlData.isEmpty()) {
-            populateDefaultConfig()
-        } else {
-            checkForNewControls(overlayControlData)
-        }
+        // Rebuilding drawables and touching native config is expensive; only do it when the
+        // layout actually changed geometry or the config generation moved since the last pass.
+        if (changed || lastAppliedOverlayConfigGeneration != overlayConfigGeneration) {
+            lastAppliedOverlayConfigGeneration = overlayConfigGeneration
+            val overlayControlData = NativeConfig.getOverlayControlData()
+            if (overlayControlData.isEmpty()) {
+                populateDefaultConfig()
+            } else {
+                checkForNewControls(overlayControlData)
+            }
 
-        // Load the controls.
-        refreshControls()
+            // Load the controls.
+            refreshControls()
+        }
 
         // Set the on touch listener.
         setOnTouchListener(this)
@@ -492,7 +502,7 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         }
 
         for (joystick in overlayJoysticks) {
-            when (event.action) {
+            when (event.action and MotionEvent.ACTION_MASK) {
                 MotionEvent.ACTION_DOWN,
                 MotionEvent.ACTION_POINTER_DOWN -> if (joystickBeingConfigured == null &&
                     joystick.bounds.contains(fingerPositionX, fingerPositionY)
@@ -949,6 +959,7 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         val newConfig = OverlayControl.entries.map { it.toOverlayControlData() }
         NativeConfig.setOverlayControlData(newConfig.toTypedArray())
         NativeConfig.saveGlobalConfig()
+        overlayConfigGeneration++
     }
 
     /**
@@ -979,10 +990,13 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
 
         val overlayControlData = NativeConfig.getOverlayControlData()
         overlayControlData.forEach {
-            it.enabled = OverlayControl.from(it.id)?.defaultVisibility == true
-            it.individualScale = OverlayControl.from(it.id)?.defaultIndividualScaleResource!!
+            val defaultControl = OverlayControl.from(it.id) ?: return@forEach
+            it.enabled = defaultControl.defaultVisibility
+            it.individualScale = defaultControl.defaultIndividualScaleResource
         }
         NativeConfig.setOverlayControlData(overlayControlData)
+        NativeConfig.saveGlobalConfig()
+        overlayConfigGeneration++
 
         refreshControls()
     }
@@ -995,6 +1009,7 @@ class InputOverlay(context: Context, attrs: AttributeSet?) :
         }
         NativeConfig.setOverlayControlData(overlayControlData)
         NativeConfig.saveGlobalConfig()
+        overlayConfigGeneration++
         refreshControls()
     }
 

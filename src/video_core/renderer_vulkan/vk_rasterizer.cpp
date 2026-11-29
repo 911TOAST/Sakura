@@ -941,6 +941,11 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     if (addr == 0 || size == 0) {
         return;
     }
+    // skip_cpu_readback only skips the image/buffer downloads; the query cache still has to run
+    // or guest query results never reach memory.
+    if ((True(which & VideoCommon::CacheType::QueryCache))) {
+        query_cache.FlushRegion(addr, size);
+    }
     if (Settings::values.skip_cpu_readback.GetValue()) {
         skp_rb.fetch_add(1, std::memory_order_relaxed);
         return;
@@ -952,9 +957,6 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         std::scoped_lock lock{buffer_cache.mutex};
         buffer_cache.DownloadMemory(addr, size);
-    }
-    if ((True(which & VideoCommon::CacheType::QueryCache))) {
-        query_cache.FlushRegion(addr, size);
     }
 }
 
@@ -1175,7 +1177,13 @@ void RasterizerVulkan::TiledCacheBarrier() {
 }
 
 void RasterizerVulkan::FlushCommands() {
-    if (draw_counter == 0) {
+    // DmaPusher calls this at the end of every guest command list, which can be far more often
+    // than a scheduler chunk is worth submitting on its own. Mirror FlushWork: keep the chunk
+    // local while it is still small, and only hand it to the worker when it is actually starved.
+    if (draw_counter < 64) {
+        if (draw_counter != 0 && scheduler.HasPendingWork()) {
+            scheduler.DispatchWork();
+        }
         return;
     }
     draw_counter = 0;

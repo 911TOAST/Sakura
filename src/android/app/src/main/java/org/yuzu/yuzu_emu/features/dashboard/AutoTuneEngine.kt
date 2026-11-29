@@ -62,11 +62,9 @@ private const val ACCURACY_LOW = 0
 private const val ACCURACY_HIGH = 1
 private val ACCURACY_LADDER = intArrayOf(ACCURACY_LOW, ACCURACY_HIGH)
 
-// Settings::GpuOverclock ordinals. Extreme (2048 divisor) is excluded: it can break guest timing.
-private const val CLOCK_NORMAL = 0
-private const val CLOCK_HIGH = 2
-private const val CLOCK_VERY_HIGH = 3
-private val CLOCK_LADDER = intArrayOf(CLOCK_NORMAL, CLOCK_HIGH, CLOCK_VERY_HIGH)
+// The emulated GPU clock lever is NOT advertised: it no-ops unless use_fast_gpu_time is enabled
+// (gpu.cpp GetTicks guard) and that setting has no Kotlin binding, so sweeping the clock would
+// benchmark candidates that are all identical.
 
 /**
  * What the player wants to optimise for. Each target sets a hard viability floor (minimum emulation
@@ -79,8 +77,8 @@ enum class TuneTarget(val minSpeed: Double, val minSmoothness: Double, val speed
     STABLE(1.00, 0.63, 0.30)
 }
 
-/** A full point in the search space. All three levers apply live while the game runs. */
-data class TuneConfig(val resolution: Int, val accuracy: Int, val clock: Int)
+/** A full point in the search space. All levers apply live while the game runs. */
+data class TuneConfig(val resolution: Int, val accuracy: Int)
 
 data class BenchmarkResult(
     val config: TuneConfig,
@@ -97,7 +95,7 @@ data class BenchmarkResult(
         get() = if (p95Ms > 0.0) (p50Ms / p95Ms).coerceIn(0.0, 1.0) else 0.0
 }
 
-enum class TuneLever { RESOLUTION, ACCURACY, CLOCK }
+enum class TuneLever { RESOLUTION, ACCURACY }
 
 data class LeverChange(val lever: TuneLever, val before: Int, val after: Int)
 
@@ -134,7 +132,6 @@ private class AutoTuneAbort(val reason: AutoTuneFailure) : Exception()
 private data class SettingsSnapshot(
     val resolution: Int,
     val accuracy: Int,
-    val clock: Int,
     val useSpeedLimit: Boolean,
     val wasTurbo: Boolean,
     val wasSlow: Boolean,
@@ -192,7 +189,7 @@ class AutoTuneEngine {
 
     private suspend fun runSession(target: TuneTarget) {
         val snap = snapshot ?: return
-        val baselineConfig = TuneConfig(snap.resolution, snap.accuracy, snap.clock)
+        val baselineConfig = TuneConfig(snap.resolution, snap.accuracy)
         val totalRuns = estimateRunCount()
         _state.update {
             it.copy(
@@ -248,11 +245,6 @@ class AutoTuneEngine {
             for (acc in ACCURACY_LADDER) {
                 if (acc == best.config.accuracy) continue
                 val r = run(best.config.copy(accuracy = acc), "accuracy")
-                if (r.viable && preferred(r, best)) best = r
-            }
-            for (clock in CLOCK_LADDER) {
-                if (clock == best.config.clock) continue
-                val r = run(best.config.copy(clock = clock), "clock")
                 if (r.viable && preferred(r, best)) best = r
             }
 
@@ -411,14 +403,11 @@ class AutoTuneEngine {
         if (before.accuracy != after.accuracy) {
             add(LeverChange(TuneLever.ACCURACY, before.accuracy, after.accuracy))
         }
-        if (before.clock != after.clock) {
-            add(LeverChange(TuneLever.CLOCK, before.clock, after.clock))
-        }
     }
 
     /** Upper bound on runs, used only to drive the overall progress bar. */
     private fun estimateRunCount(): Int =
-        2 + RESOLUTION_LADDER.size + ACCURACY_LADDER.size + CLOCK_LADDER.size
+        2 + RESOLUTION_LADDER.size + ACCURACY_LADDER.size
 
     private fun ensureEmulationAlive() {
         if (!NativeLibrary.isRunning()) {
@@ -432,12 +421,14 @@ class AutoTuneEngine {
     private fun applyConfig(config: TuneConfig) {
         IntSetting.RENDERER_RESOLUTION.setInt(config.resolution)
         IntSetting.RENDERER_ACCURACY.setInt(config.accuracy)
-        IntSetting.FAST_GPU_TIME.setInt(config.clock)
     }
 
     private fun saveConfig() {
-        if (NativeConfig.isPerGameConfigLoaded()) {
-            NativeConfig.savePerGameConfig()
+        if (NativeConfig.wasBootedWithPerGameConfig()) {
+            // The game booted on its own custom config, but the per-game config object is
+            // unloaded while emulation runs; save straight into that game's INI instead of
+            // leaking the tuned per-game values into the global profile.
+            NativeConfig.saveBootedPerGameConfig()
         } else {
             NativeConfig.saveGlobalConfig()
         }
@@ -454,7 +445,6 @@ class AutoTuneEngine {
         return SettingsSnapshot(
             resolution = IntSetting.RENDERER_RESOLUTION.getInt(),
             accuracy = IntSetting.RENDERER_ACCURACY.getInt(),
-            clock = IntSetting.FAST_GPU_TIME.getInt(),
             useSpeedLimit = BooleanSetting.RENDERER_USE_SPEED_LIMIT.getBoolean(),
             wasTurbo = NativeLibrary.isTurboMode(),
             wasSlow = NativeLibrary.isSlowMode(),
@@ -484,7 +474,6 @@ class AutoTuneEngine {
         val snap = snapshot ?: return
         IntSetting.RENDERER_RESOLUTION.setInt(snap.resolution)
         IntSetting.RENDERER_ACCURACY.setInt(snap.accuracy)
-        IntSetting.FAST_GPU_TIME.setInt(snap.clock)
         BooleanSetting.RENDERER_USE_SPEED_LIMIT.setBoolean(snap.useSpeedLimit)
         snap.globalFlags.forEach { (key, global) -> NativeConfig.setGlobal(key, global) }
         saveConfig()

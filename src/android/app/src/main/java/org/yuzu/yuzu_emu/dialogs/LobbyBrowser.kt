@@ -9,8 +9,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -28,6 +26,14 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import info.debatty.java.stringsimilarity.Jaccard
 import info.debatty.java.stringsimilarity.JaroWinkler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.databinding.DialogLobbyBrowserBinding
 import org.yuzu.yuzu_emu.databinding.ItemLobbyRoomBinding
@@ -40,7 +46,11 @@ import java.util.Locale
 class LobbyBrowser(context: Context) : BottomSheetDialog(context) {
     private lateinit var binding: DialogLobbyBrowserBinding
     private lateinit var adapter: LobbyRoomAdapter
-    private val handler = Handler(Looper.getMainLooper())
+
+    // Scope for the room join call: cancelled when the sheet goes away so a late
+    // completion never touches a dead window.
+    private val joinScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var joinJob: Job? = null
     private val hideSystemBars: Boolean by lazy {
         runCatching {
             FullscreenHelper.shouldHideSystemBars(CompatUtils.findActivity(context))
@@ -185,16 +195,35 @@ class LobbyBrowser(context: Context) : BottomSheetDialog(context) {
     private fun joinRoom(room: NetPlayManager.RoomInfo, password: String) {
         val username = StringSetting.WEB_USERNAME.getString()
 
-        Thread {
-            val result = NetPlayManager.netPlayJoinRoom(room.ip, room.port, username, password)
+        joinJob?.cancel()
+        joinJob = joinScope.launch {
+            val result = withTimeoutOrNull(JOIN_TIMEOUT_MS) {
+                NetPlayManager.netPlayJoinRoom(room.ip, room.port, username, password)
+            } ?: -1
 
-            handler.post {
-                if (result == 0) {
+            withContext(Dispatchers.Main) {
+                // Only show the next dialog while this sheet is still attached to a window;
+                // a late result after the screen closed would throw BadTokenException.
+                if (result == 0 && isShowing) {
                     dismiss()
                     NetPlayDialog(context).show()
                 }
             }
-        }.start()
+        }
+    }
+
+    override fun dismiss() {
+        joinScope.cancel()
+        super.dismiss()
+    }
+
+    override fun cancel() {
+        joinScope.cancel()
+        super.cancel()
+    }
+
+    companion object {
+        private const val JOIN_TIMEOUT_MS = 20_000L
     }
 
     inner class LobbyRoomAdapter(private val onRoomSelected: (NetPlayManager.RoomInfo) -> Unit) :

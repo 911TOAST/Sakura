@@ -11,11 +11,14 @@
 #include "android_settings.h"
 #include "common/settings_setting.h"
 
-AndroidConfig::AndroidConfig(const std::string& config_name, ConfigType config_type)
+AndroidConfig::AndroidConfig(const std::string& config_name, ConfigType config_type,
+                             bool read_values)
     : Config(config_type) {
     Initialize(config_name);
     if (config_type != ConfigType::InputProfile) {
-        ReadAndroidValues();
+        if (read_values) {
+            ReadAndroidValues();
+        }
         SaveAndroidValues();
     }
 }

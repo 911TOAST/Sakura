@@ -278,6 +278,12 @@ bool RendererVulkan::CanSkipStaticFrame(
     if (!Settings::values.renderer_static_frame_skip.GetValue() || is_headless) {
         return false;
     }
+    // Frame generation is not part of use_direct_present (see vk_present_manager.cpp), and the
+    // skip path below returns before frame_gen.Process runs, so it must never be taken while
+    // interpolation is enabled or the generated frames would stall.
+    if (Settings::values.frame_gen.GetValue()) {
+        return false;
+    }
     // Only the Mali profile composites straight into the acquired swapchain image; the copy path
     // re-presents an intermediate image and keeps its own ownership rules.
     if (!device.IsMalikanMode() || !has_composited_frame) {

@@ -7,8 +7,11 @@
 
 class AndroidConfig final : public Config {
 public:
+    // read_values=false skips reading the INI into Settings::values, so a config object can be
+    // created purely to save the current in-memory values back to disk.
     explicit AndroidConfig(const std::string& config_name = "config",
-                           ConfigType config_type = ConfigType::GlobalConfig);
+                           ConfigType config_type = ConfigType::GlobalConfig,
+                           bool read_values = true);
 
     void ReloadAllValues() override;
     void SaveAllValues() override;

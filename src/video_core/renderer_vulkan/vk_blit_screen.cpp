@@ -31,10 +31,12 @@ BlitScreen::BlitScreen(Tegra::MaxwellDeviceMemoryManager& device_memory_, const 
 
 BlitScreen::~BlitScreen() = default;
 
-void BlitScreen::WaitIdle(const Device& device) {
+void BlitScreen::WaitIdle(const Device&) {
     present_manager.WaitPresent();
+    // scheduler.Finish() already waits for every submission this renderer made to execute;
+    // a device-wide idle would additionally stall on unrelated work and buys no correctness
+    // here: the callers only recreate frames, render passes and filters, never the swapchain.
     scheduler.Finish();
-    device.GetLogical().WaitIdle();
 }
 
 void BlitScreen::SetWindowAdaptPass(const Device& device) {

@@ -547,9 +547,11 @@ void Scheduler::AllocateWorkerCommandBuffer() {
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         .pInheritanceInfo = nullptr,
     });
+    upload_cmdbuf_used = false;
 }
 
 void Scheduler::RegisterUploadBuffer(VkBuffer buffer, vk::CommandBuffer upload_cmdbuf) {
+    upload_cmdbuf_used = true;
     if (num_pending_upload_buffers == 0 && !use_global_upload_barrier) {
         // Queue submission order alone is not an execution dependency. Finish earlier submissions'
         // reads/writes before reusing their buffers, once per upload batch and outside render passes.
@@ -637,7 +639,8 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
 
         std::scoped_lock lock{submit_mutex};
         switch (const VkResult result = master_semaphore->SubmitQueue(
-                    cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, signal_value)) {
+                    cmdbuf, upload_cmdbuf, signal_semaphore, wait_semaphore, signal_value,
+                    upload_cmdbuf_used)) {
         case VK_SUCCESS:
             // Log successful queue submission
             if (GPU::Logging::IsActive() &&

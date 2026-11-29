@@ -55,6 +55,8 @@ import java.util.Locale
 import androidx.core.content.edit
 import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.yuzu.yuzu_emu.utils.ArtworkColors
 import org.yuzu.yuzu_emu.utils.BrandAnimation
@@ -72,6 +74,10 @@ class GamesFragment : Fragment() {
     private var isLoadingGames: Boolean = false
     private var hasAnimatedEntrance: Boolean = false
     private var emptyStateShown: Boolean = false
+
+    // The fuzzy search (Jaccard/Jaro-Winkler over the whole library) is too heavy to run on
+    // every keystroke; text changes are debounced through this job.
+    private var searchDebounceJob: Job? = null
 
     // Looping brand decorators for this screen, cancelled in onDestroyView.
     private val brandAnimators = mutableListOf<Animator>()
@@ -152,6 +158,26 @@ class GamesFragment : Fragment() {
         val widthDp = resources.configuration.screenWidthDp
         val widthBasedMaximum = if (widthDp > 0) (widthDp / minimumCellWidthDp).coerceAtLeast(1) else requested
         return minOf(requested, widthBasedMaximum)
+    }
+
+    /**
+     * Older builds stored GamesSortType as an Int; reading it as a String would throw a
+     * ClassCastException and crash the library screen on launch. Read defensively and, when a
+     * stale Int is found, replace it with the current default so the bad value is repaired.
+     */
+    private fun readSortTypeAsString(): String? {
+        val value = preferences.all[PREF_SORT_TYPE] ?: return null
+        return when (value) {
+            is String -> value
+            is Number -> {
+                preferences.edit { remove(PREF_SORT_TYPE) }
+                null
+            }
+            else -> {
+                preferences.edit { remove(PREF_SORT_TYPE) }
+                null
+            }
+        }
     }
 
     private fun setCurrentViewType(type: Int) {
@@ -471,7 +497,7 @@ class GamesFragment : Fragment() {
                 .setDuration(SuyuMotion.durationShort4(requireContext()))
                 .setInterpolator(SuyuMotion.emphasizedDecelerate(requireContext()))
                 .start()
-            currentFilter = stringToFilterId(preferences.getString(PREF_SORT_TYPE, null))
+            currentFilter = stringToFilterId(readSortTypeAsString())
 
             // Set the correct layout manager
             layoutManager = when (savedViewType) {
@@ -635,7 +661,12 @@ class GamesFragment : Fragment() {
     private fun setupTopView() {
         binding.searchText.doOnTextChanged() { text: CharSequence?, _: Int, _: Int, _: Int ->
             setSearchClearVisible(text.toString().isNotEmpty())
-            filterAndSearch()
+            // Debounce the (potentially expensive) filter+search run while typing.
+            searchDebounceJob?.cancel()
+            searchDebounceJob = lifecycleScope.launch {
+                delay(250)
+                filterAndSearch()
+            }
         }
 
         binding.clearButton.setOnClickListener {
