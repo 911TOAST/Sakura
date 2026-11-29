@@ -177,6 +177,9 @@ class SettingsActivity : SakuraActivity() {
             if (!settingsFile.delete()) {
                 throw IOException("Failed to delete $settingsFile")
             }
+            // The deleted overrides are still live in Settings::values with use_global=false;
+            // without this restore the next open of this per-game config would re-save them.
+            NativeConfig.reloadGlobalConfig()
         }
 
         Toast.makeText(

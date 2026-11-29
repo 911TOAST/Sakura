@@ -80,7 +80,6 @@ enum class BooleanSetting(override val key: String) : AbstractBooleanSetting {
     RENDERER_DEBUG("debug"),
     RENDERER_PATCH_OLD_QCOM_DRIVERS("patch_old_qcom_drivers"),
     RENDERER_VERTEX_INPUT_DYNAMIC_STATE("vertex_input_dynamic_state"),
-    RENDERER_SAMPLE_SHADING("sample_shading"),
     GPU_UNSWIZZLE_ENABLED("gpu_unswizzle_enabled"),
     PICTURE_IN_PICTURE("picture_in_picture"),
     USE_CUSTOM_RTC("custom_rtc_enabled"),
@@ -148,13 +147,23 @@ enum class BooleanSetting(override val key: String) : AbstractBooleanSetting {
     external fun isFrameInterpolationEnabled(): Boolean
 
     override fun getBoolean(needsGlobal: Boolean): Boolean =
-        NativeConfig.getBoolean(key, needsGlobal)
+        // use_docked_mode is a SwitchableSetting<ConsoleMode> in C++; read it through the typed
+        // accessor rather than the generic bool bridge, which type-puns the enum value.
+        if (this == USE_DOCKED_MODE) {
+            NativeConfig.getUseDockedMode(needsGlobal)
+        } else {
+            NativeConfig.getBoolean(key, needsGlobal)
+        }
 
     override fun setBoolean(value: Boolean) {
         if (NativeConfig.isPerGameConfigLoaded()) {
             global = false
         }
-        NativeConfig.setBoolean(key, value)
+        if (this == USE_DOCKED_MODE) {
+            NativeConfig.setUseDockedMode(value)
+        } else {
+            NativeConfig.setBoolean(key, value)
+        }
     }
 
     override val defaultValue: Boolean by lazy { NativeConfig.getDefaultToString(key).toBoolean() }

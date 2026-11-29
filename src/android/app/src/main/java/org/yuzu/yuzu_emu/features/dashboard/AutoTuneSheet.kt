@@ -481,7 +481,6 @@ private fun ChangeRow(change: LeverChange) {
     val lever = when (change.lever) {
         TuneLever.RESOLUTION -> stringResource(R.string.autotune_lever_resolution)
         TuneLever.ACCURACY -> stringResource(R.string.autotune_lever_accuracy)
-        TuneLever.CLOCK -> stringResource(R.string.autotune_lever_clock)
     }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
@@ -525,20 +524,18 @@ private fun stageLabel(stage: String): String = when (stage) {
     "baseline" -> stringResource(R.string.autotune_baseline_label)
     "resolution" -> stringResource(R.string.autotune_testing_resolution)
     "accuracy" -> stringResource(R.string.autotune_testing_accuracy)
-    "clock" -> stringResource(R.string.autotune_testing_clock)
     "confirm" -> stringResource(R.string.autotune_confirm_label)
     else -> stage
 }
 
 @Composable
 private fun configLabel(config: TuneConfig): String =
-    "${resolutionFactor(config.resolution)} · ${accuracyLabel(config.accuracy)} · ${clockLabel(config.clock)}"
+    "${resolutionFactor(config.resolution)} · ${accuracyLabel(config.accuracy)}"
 
 @Composable
 private fun leverValue(lever: TuneLever, value: Int): String = when (lever) {
     TuneLever.RESOLUTION -> resolutionFactor(value)
     TuneLever.ACCURACY -> accuracyLabel(value)
-    TuneLever.CLOCK -> clockLabel(value)
 }
 
 private fun resolutionFactor(resolution: Int): String = when (resolution) {
@@ -562,13 +559,4 @@ private fun resolutionFactor(resolution: Int): String = when (resolution) {
 private fun accuracyLabel(accuracy: Int): String = when (accuracy) {
     0 -> stringResource(R.string.autotune_accuracy_low)
     else -> stringResource(R.string.autotune_accuracy_high)
-}
-
-@Composable
-private fun clockLabel(clock: Int): String = when (clock) {
-    0 -> stringResource(R.string.autotune_clock_normal)
-    1 -> stringResource(R.string.autotune_clock_medium)
-    2 -> stringResource(R.string.autotune_clock_high)
-    3 -> stringResource(R.string.autotune_clock_very_high)
-    else -> stringResource(R.string.autotune_clock_extreme)
 }

@@ -114,16 +114,16 @@
         <item>2</item>
     </integer-array>
 
+    <!-- GPU accuracy: GpuAccuracy only has Low / High; there is no Balanced middle enumerator,
+         so value 1 would silently mean Accurate (High). -->
     <string-array name="rendererAccuracyNames">
         <item>@string/renderer_accuracy_low</item>
-        <item>@string/renderer_accuracy_medium</item>
         <item>@string/renderer_accuracy_high</item>
     </string-array>
 
     <integer-array name="rendererAccuracyValues">
         <item>0</item>
         <item>1</item>
-        <item>2</item>
     </integer-array>
 
     <!-- VRAM USAGE MODE CHOICES -->

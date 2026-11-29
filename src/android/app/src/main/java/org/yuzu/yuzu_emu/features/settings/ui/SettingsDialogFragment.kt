@@ -392,7 +392,11 @@ class SettingsDialogFragment : DialogFragment(), DialogInterface.OnClickListener
                     sliderBinding.textValue.text = it
                 }
                 settingsViewModel.sliderProgress.collect(viewLifecycleOwner) {
-                    sliderBinding.slider.value = it.toFloat()
+                    // -1 is the dialog-closed sentinel set by clearDialogState(); feeding it
+                    // to the slider would throw below valueFrom.
+                    if (it >= 0) {
+                        sliderBinding.slider.value = it.toFloat()
+                    }
                 }
             }
         }
