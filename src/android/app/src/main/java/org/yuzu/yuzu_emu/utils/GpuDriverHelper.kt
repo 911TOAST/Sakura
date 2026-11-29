@@ -250,6 +250,9 @@ object GpuDriverHelper {
             }
         } catch (_: ZipException) {
         } catch (_: FileNotFoundException) {
+        } catch (_: SecurityException) {
+        } catch (_: IllegalArgumentException) {
+        } catch (_: IllegalStateException) {
         }
         return GpuDriverMetadata()
     }

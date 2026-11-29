@@ -349,13 +349,18 @@ class MainActivity : SakuraActivity() {
             .withEndAction { provider.remove() }
             .start()
         // The icon blooms past its resting size as the overlay it sits on dissolves away.
-        provider.iconView.animate()
-            .scaleX(1.15f)
-            .scaleY(1.15f)
-            .alpha(0f)
-            .setDuration(fade)
-            .setInterpolator(ease)
-            .start()
+        // On some OEM/Android 16 builds the system splash view carries no icon sub-view and
+        // SplashScreenViewProvider.iconView throws instead of returning null; degrade to just
+        // fading the splash view in that case rather than crashing on splash exit.
+        runCatching {
+            provider.iconView.animate()
+                .scaleX(1.15f)
+                .scaleY(1.15f)
+                .alpha(0f)
+                .setDuration(fade)
+                .setInterpolator(ease)
+                .start()
+        }
     }
 
     fun displayMultiplayerDialog() {

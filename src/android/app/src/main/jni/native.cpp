@@ -1367,15 +1367,19 @@ VkPhysicalDeviceProperties GetVulkanDeviceProperties() {
     }
 
     Vulkan::vk::InstanceDispatch dld;
-    // TODO: warn the user that Vulkan is unavailable rather than hard crash
-    const auto instance = Vulkan::CreateInstance(library, dld, VK_API_VERSION_1_1);
-    const auto physical_devices = instance.EnumeratePhysicalDevices();
-    if (physical_devices.empty()) {
+    try {
+        const auto instance = Vulkan::CreateInstance(library, dld, VK_API_VERSION_1_1);
+        const auto physical_devices = instance.EnumeratePhysicalDevices();
+        if (physical_devices.empty()) {
+            return {};
+        }
+
+        const Vulkan::vk::PhysicalDevice physical_device(physical_devices[0], dld);
+        return physical_device.GetProperties();
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "[Driver] Vulkan device query failed: {}", e.what());
         return {};
     }
-
-    const Vulkan::vk::PhysicalDevice physical_device(physical_devices[0], dld);
-    return physical_device.GetProperties();
 }
 } // namespace
 
@@ -1453,21 +1457,34 @@ jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getVulkanApiVersion(JNIEnv* env, j
 }
 
 jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getGpuModel(JNIEnv* env, jobject jobj) {
-    const auto props = GetVulkanDeviceProperties();
-    if (props.deviceID == 0) {
+    // This runs outside emulation, where the loader can be the adrenotools hook with a broken or
+    // incompatible custom ICD; a failed instance creation must report "Unknown", not terminate.
+    try {
+        const auto props = GetVulkanDeviceProperties();
+        if (props.deviceID == 0) {
+            return Common::Android::ToJString(env, "Unknown");
+        }
+
+        return Common::Android::ToJString(env, props.deviceName);
+    } catch (const std::exception& e) {
+        LOG_ERROR(Frontend, "[Driver] getGpuModel failed: {}", e.what());
+        return Common::Android::ToJString(env, "Unknown");
+    } catch (...) {
         return Common::Android::ToJString(env, "Unknown");
     }
-
-    return Common::Android::ToJString(env, props.deviceName);
 }
 
 jstring Java_org_yuzu_yuzu_1emu_NativeLibrary_getGpuId(JNIEnv* env, jobject jobj) {
-    const auto props = GetVulkanDeviceProperties();
-    if (props.deviceID == 0) {
+    try {
+        const auto props = GetVulkanDeviceProperties();
+        if (props.deviceID == 0) {
+            return Common::Android::ToJString(env, "0:0");
+        }
+        const auto id = fmt::format("{:04x}:{:04x}", props.vendorID, props.deviceID);
+        return Common::Android::ToJString(env, id);
+    } catch (...) {
         return Common::Android::ToJString(env, "0:0");
     }
-    const auto id = fmt::format("{:04x}:{:04x}", props.vendorID, props.deviceID);
-    return Common::Android::ToJString(env, id);
 }
 
 void Java_org_yuzu_yuzu_1emu_NativeLibrary_applySettings(JNIEnv* env, jobject jobj) {
