@@ -649,6 +649,10 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                                     !Settings::values.renderer_no_geometry_streams.GetValue(),
         .support_sampled_image_array_nonuniform_indexing =
             device.IsSampledImageArrayNonUniformIndexingSupported(),
+        .mali_fast_math =
+            device.IsMali() && Settings::values.renderer_mali_fast_math.GetValue(),
+        .gate_nonuniform_capabilities =
+            Settings::values.renderer_nonuniform_gating.GetValue(),
 
         // Shadow compare on ARM Mali r44 is broken twice over (documented: MaliBridge issue #72,
         // driver v1.r44p1-01eac0): hardware depth-compare sampling misbehaves, and raw reads of a
@@ -756,7 +760,12 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                          (static_cast<u64>(Settings::values.shadow_compare_bypass.GetValue())
                           << 3) ^
                          (static_cast<u64>(Settings::values.shadow_compare_manual_flip.GetValue())
-                          << 4))
+                          << 4) ^
+                         // Mali fast-math and non-uniform gating change the emitted SPIR-V
+                         // (float-control execution modes, NoContraction decorations and
+                         // descriptor-indexing capabilities); keep stale cached shaders out.
+                         (static_cast<u64>(profile.mali_fast_math) << 5) ^
+                         (static_cast<u64>(profile.gate_nonuniform_capabilities) << 6))
                             << 32 ^
                         static_cast<u64>(Shader::Serialize::InfoSerializationVersion);
 

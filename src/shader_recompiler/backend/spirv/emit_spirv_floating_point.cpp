@@ -11,7 +11,11 @@ namespace Shader::Backend::SPIRV {
 namespace {
 Id Decorate(EmitContext& ctx, IR::Inst* inst, Id op) {
     const auto flags{inst->Flags<IR::FpControl>()};
-    if (flags.no_contraction) {
+    if (flags.no_contraction && !ctx.profile.mali_fast_math) {
+        // mali_fast_math: NoContraction forbids the Mali compiler from fusing FMUL+FADD into
+        // FMA and from reassociating/narrowing intermediate math. The guest flag still governs
+        // semantics on other drivers, and the FP32 signed-zero/inf/nan guarantee is dropped
+        // alongside this (SetupSignedNanCapabilities), so the driver may legally contract.
         ctx.Decorate(op, spv::Decoration::NoContraction);
     }
     return op;

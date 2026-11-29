@@ -638,6 +638,49 @@ struct Values {
     SwitchableSetting<bool> renderer_relaxed_precision{linkage, false, "renderer_relaxed_precision",
                                                        Category::RendererDebug,
                                                        Specialization::Default, true, true};
+    // Mali fast-math profile: omits the unconditional OpExecutionMode SignedZeroInfNanPreserve 32
+    // (preferring DenormFlushToZero) and drops OpDecorate NoContraction from standard FP32 math.
+    // On Mali-Valhall the signed-zero/inf/nan guarantee plus NoContraction forbid the compiler
+    // from fusing FMUL+FADD into FMA, reassociating math or narrowing intermediates, which costs
+    // ALU time and register pressure disproportionately on the 2-core Mali-G615. With the flag on,
+    // standard fragment/vertex colour math keeps guest semantics for what games rely on; exact
+    // NaN payloads and signed zeroes may differ in rare cases. Only active on Mali drivers.
+    SwitchableSetting<bool> renderer_mali_fast_math{
+        linkage, true, "renderer_mali_fast_math", Category::RendererDebug,
+        Specialization::Default, true, true};
+    // Gates Capability::ShaderNonUniform / SampledImageArrayNonUniformIndexing to shaders that
+    // actually decorate a dynamically-indexed descriptor with OpDecorate NonUniform. Emitting the
+    // capability unconditionally (the old behaviour) makes the Mali compiler assume any sampled
+    // image array index may be divergent and scalarize otherwise-uniform samples through a
+    // waterfall loop. Experimental; turn off to restore unconditional capability emission.
+    SwitchableSetting<bool> renderer_nonuniform_gating{
+        linkage, true, "renderer_nonuniform_gating", Category::RendererDebug,
+        Specialization::Default, true, true};
+    // Zero-copy UMA buffer uploads: on integrated GPUs (Mali on MediaTek is UMA) guest buffers are
+    // allocated in DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT memory and small uploads memcpy
+    // straight into the persistently mapped buffer instead of staging + vkCmdCopyBuffer. Saves a
+    // full copy over LPDDR5 and the TileFlowBreak::BufferCopy render-pass split. Falls back to the
+    // staging path automatically when the buffer memory is not mapped and coherent.
+    SwitchableSetting<bool> renderer_uma_zero_copy{
+        linkage, true, "renderer_uma_zero_copy", Category::RendererDebug,
+        Specialization::Default, true, true};
+    // Descriptor-set reuse cache: GraphicsPipeline::ConfigureDraw keeps the last few committed
+    // VkDescriptorSets per pipeline, keyed on a hash of the descriptor payload. When a material
+    // (same buffers and textures) reappears in the frame — the A→B→A alternation pattern — the
+    // existing set is re-bound directly with zero vkUpdateDescriptorSets calls. Entries are only
+    // reused while their commit tick is still in flight, which guarantees the allocator has not
+    // recycled and rewritten the set. Turn off to always allocate and update a fresh set per bind.
+    SwitchableSetting<bool> renderer_descriptor_cache{
+        linkage, true, "renderer_descriptor_cache", Category::RendererDebug,
+        Specialization::Default, true, true};
+    // Tiny 4-entry translation TLB in MemoryManager::GpuToCpuAddress, caching page-start-aligned
+    // big-page translations between the two-level page-table walks. Vertex/UBO/texture validation
+    // bursts translate the same few GPU pages many times per frame; the cache is invalidated on
+    // every mapping change, so it cannot serve a stale mapping. Turn off to always walk the page
+    // tables.
+    SwitchableSetting<bool> renderer_fast_tlb{linkage, true, "renderer_fast_tlb",
+                                              Category::RendererDebug,
+                                              Specialization::Default, true, true};
     // Presents the frame that is already on screen instead of re-compositing it when the layer
     // layout is unchanged and the guest recorded no draw since the last presented frame. The
     // composition pass is then not recorded at all, so a static menu, pause screen or dialogue box

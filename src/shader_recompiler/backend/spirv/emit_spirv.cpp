@@ -334,7 +334,12 @@ void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
 void SetupDenormControl(const Profile& profile, const IR::Program& program, EmitContext& ctx,
                         Id main_func) {
     const Info& info{program.info};
-    if (info.uses_fp32_denorms_flush && info.uses_fp32_denorms_preserve) {
+    if (profile.mali_fast_math && profile.support_fp32_denorm_flush) {
+        // Fast-math profile flushes FP32 denorms unconditionally: the driver may then use its
+        // normal (flush-to-zero) datapath instead of preserving-subnormal hardware paths.
+        ctx.AddCapability(spv::Capability::DenormFlushToZero);
+        ctx.AddExecutionMode(main_func, spv::ExecutionMode::DenormFlushToZero, 32U);
+    } else if (info.uses_fp32_denorms_flush && info.uses_fp32_denorms_preserve) {
         LOG_DEBUG(Shader_SPIRV, "Fp32 denorm flush and preserve on the same shader");
     } else if (info.uses_fp32_denorms_flush) {
         if (profile.support_fp32_denorm_flush) {
@@ -383,7 +388,11 @@ void SetupSignedNanCapabilities(const Profile& profile, const IR::Program& progr
         ctx.AddCapability(spv::Capability::SignedZeroInfNanPreserve);
         ctx.AddExecutionMode(main_func, spv::ExecutionMode::SignedZeroInfNanPreserve, 16U);
     }
-    if (profile.support_fp32_signed_zero_nan_preserve) {
+    // Fast-math profile: omit the FP32 signed-zero/inf/nan guarantee. Preserving NaN payloads and
+    // signed zeroes blocks the Mali compiler from fusing FMUL+FADD into FMA, reassociating math
+    // and narrowing intermediates; dropping it re-enables those transforms (SetupDenormControl
+    // emits DenormFlushToZero 32 above so denormal behaviour stays defined).
+    if (!profile.mali_fast_math && profile.support_fp32_signed_zero_nan_preserve) {
         ctx.AddCapability(spv::Capability::SignedZeroInfNanPreserve);
         ctx.AddExecutionMode(main_func, spv::ExecutionMode::SignedZeroInfNanPreserve, 32U);
     }
@@ -469,10 +478,19 @@ void SetupCapabilities(const Profile& profile, const Info& info, EmitContext& ct
     ctx.AddCapability(spv::Capability::SampledBuffer);
     // TODO: this usage needs to be tracked properly
     if (ctx.profile.support_sampled_image_array_nonuniform_indexing) {
-        if (ctx.profile.supported_spirv < 0x00010400)
-            ctx.AddExtension("SPV_EXT_descriptor_indexing");
-        ctx.AddCapability(spv::Capability::ShaderNonUniform);
-        ctx.AddCapability(spv::Capability::SampledImageArrayNonUniformIndexing);
+        // With renderer_nonuniform_gating, only emit the non-uniform descriptor capabilities when
+        // this module actually decorates a dynamically indexed descriptor with NonUniform
+        // (non_uniform_ids is populated during emission). Unconditionally declaring the capability
+        // forces the Mali compiler to scalarize every sampled-image-array access through a
+        // waterfall loop, even when every index in the module is statically uniform.
+        const bool uses_non_uniform{!ctx.profile.gate_nonuniform_capabilities ||
+                                    !ctx.non_uniform_ids.empty()};
+        if (uses_non_uniform) {
+            if (ctx.profile.supported_spirv < 0x00010400)
+                ctx.AddExtension("SPV_EXT_descriptor_indexing");
+            ctx.AddCapability(spv::Capability::ShaderNonUniform);
+            ctx.AddCapability(spv::Capability::SampledImageArrayNonUniformIndexing);
+        }
     }
 }
 
@@ -541,7 +559,11 @@ bool IsTextureColor(const IR::Inst& inst) {
 
 // Colour-like inputs: FP16-representable constants, uniforms, texel colours and FP16 data.
 // Interpolants and gl_FragCoord carry positions and coordinates, so math on them stays FP32.
-bool IsColorSource(const IR::Value& value, const std::unordered_set<IR::Inst*>& relaxed) {
+// Phi merges and composite (de)construction of colour values pass through: a phi whose inputs are
+// all colour-like is itself colour-like, and vector packing/unpacking of relaxed members keeps the
+// chain relaxed. The depth limit breaks recursion on phi cycles (loops feeding back into a phi).
+bool IsColorSource(const IR::Value& value, const std::unordered_set<IR::Inst*>& relaxed,
+                   int depth = 0) {
     if (value.IsImmediate()) {
         if (value.Type() != IR::Type::F32) {
             return false;
@@ -549,13 +571,33 @@ bool IsColorSource(const IR::Value& value, const std::unordered_set<IR::Inst*>& 
         const f32 magnitude{std::abs(value.F32())};
         return magnitude == 0.0f || (magnitude >= 0x1p-14f && magnitude <= 0x1p14f);
     }
+    if (depth > 8) {
+        return false;
+    }
     IR::Inst* const inst{value.InstRecursive()};
     switch (inst->GetOpcode()) {
     case IR::Opcode::ConvertF32F16:
     case IR::Opcode::GetCbufF32:
         return true;
-    case IR::Opcode::CompositeExtractF32x4:
-        return !inst->Arg(0).IsImmediate() && IsTextureColor(*inst->Arg(0).InstRecursive());
+    case IR::Opcode::CompositeExtractF32x4: {
+        if (inst->Arg(0).IsImmediate()) {
+            return false;
+        }
+        const IR::Inst* const base{inst->Arg(0).InstRecursive()};
+        return IsTextureColor(*base) || relaxed.contains(base);
+    }
+    case IR::Opcode::CompositeInsertF32x4:
+    case IR::Opcode::CompositeConstructF32x2:
+    case IR::Opcode::CompositeConstructF32x3:
+    case IR::Opcode::CompositeConstructF32x4:
+    case IR::Opcode::Phi:
+        for (size_t i = 0; i < inst->NumArgs(); ++i) {
+            if (!inst->Arg(i).IsImmediate() &&
+                !IsColorSource(inst->Arg(i), relaxed, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
     default:
         return relaxed.contains(inst);
     }
@@ -569,6 +611,16 @@ std::unordered_set<IR::Inst*> CollectRelaxedInsts(IR::Program& program) {
     for (IR::Block* const block : program.blocks) {
         for (IR::Inst& inst : block->Instructions()) {
             if (IsRelaxableOp(inst.GetOpcode())) {
+                relaxed.insert(&inst);
+            } else if (inst.GetOpcode() == IR::Opcode::Phi ||
+                       inst.GetOpcode() == IR::Opcode::CompositeConstructF32x2 ||
+                       inst.GetOpcode() == IR::Opcode::CompositeConstructF32x3 ||
+                       inst.GetOpcode() == IR::Opcode::CompositeConstructF32x4 ||
+                       inst.GetOpcode() == IR::Opcode::CompositeInsertF32x4) {
+                // Phi merges and composite (un)packing of colour chains are relaxed candidates
+                // too: IsColorSource treats them as pass-through colour values, so a colour chain
+                // surviving a loop merge or a vector pack stays relaxed instead of being cut.
+                // Non-colour users prune them below, exactly like the arithmetic ops.
                 relaxed.insert(&inst);
             }
         }
@@ -611,7 +663,9 @@ void DecorateRelaxedPrecision(IR::Program& program, EmitContext& ctx) {
     // Program order keeps the SPIR-V byte-identical across runs, so pipeline caches still hit.
     for (IR::Block* const block : program.blocks) {
         for (IR::Inst& inst : block->Instructions()) {
-            if (relaxed.contains(&inst)) {
+            if (relaxed.contains(&inst) && inst.GetOpcode() != IR::Opcode::Phi) {
+                // Phi results are still deferred at this point (PatchDeferredPhi runs later), so
+                // only analysis treats them as relaxed; their arguments carry the decoration.
                 ctx.Decorate(inst.Definition<Id>(), spv::Decoration::RelaxedPrecision);
             }
         }

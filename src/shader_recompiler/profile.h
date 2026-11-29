@@ -55,6 +55,15 @@ struct Profile {
     bool support_geometry_streams{};
     bool support_sampled_image_array_nonuniform_indexing{};
 
+    // Mali fast-math profile (Settings::values.renderer_mali_fast_math on Mali drivers): omit
+    // SignedZeroInfNanPreserve 32 (emit DenormFlushToZero instead) and drop NoContraction from
+    // FP32 arithmetic so the driver may fuse FMA and reassociate colour math.
+    bool mali_fast_math{};
+    // Gate Capability::ShaderNonUniform / SampledImageArrayNonUniformIndexing to modules that
+    // actually carry an OpDecorate NonUniform on a dynamically indexed descriptor
+    // (Settings::values.renderer_nonuniform_gating).
+    bool gate_nonuniform_capabilities{};
+
     // Experimental diagnostic: replace guest depth-compare (shadow map) sample results with
     // "lit" (1.0). Set from Settings::values.shadow_compare_bypass by each renderer profile.
     // With this set, the emits instead gather raw depth and compare manually in-shader; the
