@@ -49,6 +49,7 @@
     <string name="process_ram">Process RAM: %1$d MB</string>
     <string name="shaders_prefix">Building</string>
     <string name="shaders_suffix">Shader(s)</string>
+    <string name="shaders_building">Building %1$d Shader(s)</string>
     <string name="charging">(Charging)</string>
 
     <string name="system_info_label">System:</string>

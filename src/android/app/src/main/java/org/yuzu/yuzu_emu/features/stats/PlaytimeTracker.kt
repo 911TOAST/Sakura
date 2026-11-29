@@ -71,14 +71,20 @@ object PlaytimeStore {
     private const val KEY_DATA = "data"
     private val json = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
+    // Deserializing/re-serializing a year of JSON is not onPause work; records are
+    // queued on a single thread so they stay ordered and never block the caller.
+    private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     fun read(): PlaytimeData = runCatching {
         json.decodeFromString<PlaytimeData>(prefs().getString(KEY_DATA, "")!!)
     }.getOrDefault(PlaytimeData())
 
     fun record(gameKey: String, seconds: Long, newSession: Boolean = false) {
-        synchronized(this) {
-            val updated = recordPlaytime(read(), gameKey, seconds, LocalDate.now(), newSession)
-            prefs().edit().putString(KEY_DATA, json.encodeToString(updated)).apply()
+        executor.execute {
+            synchronized(this) {
+                val updated = recordPlaytime(read(), gameKey, seconds, LocalDate.now(), newSession)
+                prefs().edit().putString(KEY_DATA, json.encodeToString(updated)).apply()
+            }
         }
     }
 

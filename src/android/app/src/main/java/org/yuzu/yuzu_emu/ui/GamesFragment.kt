@@ -55,6 +55,8 @@ import java.util.Locale
 import androidx.core.content.edit
 import androidx.core.view.doOnNextLayout
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.yuzu.yuzu_emu.utils.ArtworkColors
 import org.yuzu.yuzu_emu.utils.BrandAnimation
@@ -72,6 +74,10 @@ class GamesFragment : Fragment() {
     private var isLoadingGames: Boolean = false
     private var hasAnimatedEntrance: Boolean = false
     private var emptyStateShown: Boolean = false
+
+    // The fuzzy search (Jaccard/Jaro-Winkler over the whole library) is too heavy to run on
+    // every keystroke; text changes are debounced through this job.
+    private var searchDebounceJob: Job? = null
 
     // Looping brand decorators for this screen, cancelled in onDestroyView.
     private val brandAnimators = mutableListOf<Animator>()
@@ -655,7 +661,12 @@ class GamesFragment : Fragment() {
     private fun setupTopView() {
         binding.searchText.doOnTextChanged() { text: CharSequence?, _: Int, _: Int, _: Int ->
             setSearchClearVisible(text.toString().isNotEmpty())
-            filterAndSearch()
+            // Debounce the (potentially expensive) filter+search run while typing.
+            searchDebounceJob?.cancel()
+            searchDebounceJob = lifecycleScope.launch {
+                delay(250)
+                filterAndSearch()
+            }
         }
 
         binding.clearButton.setOnClickListener {

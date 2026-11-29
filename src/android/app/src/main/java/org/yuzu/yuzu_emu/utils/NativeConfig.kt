@@ -66,11 +66,30 @@ object NativeConfig {
     @Synchronized
     external fun unloadPerGameConfig()
 
+    /** True when the running game was booted with its own custom config. */
+    @Synchronized
+    external fun wasBootedWithPerGameConfig(): Boolean
+
+    /**
+     * Saves the live per-game settings into the booted game's custom INI without re-reading the
+     * file, so values tuned while the config object is unloaded are not clobbered. No-op (false)
+     * when the game was booted on the global profile.
+     */
+    @Synchronized
+    external fun saveBootedPerGameConfig(): Boolean
+
     @Synchronized
     external fun getBoolean(key: String, needsGlobal: Boolean): Boolean
 
     @Synchronized
     external fun setBoolean(key: String, value: Boolean)
+
+    /** Typed accessors for use_docked_mode, which is a SwitchableSetting<ConsoleMode> in C++. */
+    @Synchronized
+    external fun getUseDockedMode(needsGlobal: Boolean): Boolean
+
+    @Synchronized
+    external fun setUseDockedMode(value: Boolean)
 
     @Synchronized
     external fun getByte(key: String, needsGlobal: Boolean): Byte

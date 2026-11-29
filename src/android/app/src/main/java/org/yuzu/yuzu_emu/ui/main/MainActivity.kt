@@ -226,7 +226,15 @@ class MainActivity : SakuraActivity() {
     fun downloadAndInstallUpdate(release: NativeLibrary.UpdateResult) {
         CoroutineScope(Dispatchers.IO).launch {
             val packageId = applicationContext.packageName
-            val asset = release.assets[0]
+            // A release with no downloadable assets can't be installed; fall back to the
+            // release page like UpdateFragment does.
+            val asset = release.assets.firstOrNull()
+            if (asset == null) {
+                withContext(Dispatchers.Main) {
+                    openLink(release.url)
+                }
+                return@launch
+            }
             val artifact = asset.split("/").last()
             val apkFile = File(cacheDir, "update-$artifact.apk")
 

@@ -463,19 +463,31 @@ object NativeLibrary {
     @Keep
     @JvmStatic
     fun onEmulationStarted() {
-        sEmulationActivity.get()!!.onEmulationStarted()
+        val emulationActivity = sEmulationActivity.get() ?: run {
+            Log.warning("[NativeLibrary] EmulationActivity is null, can't notify start.")
+            return
+        }
+        emulationActivity.onEmulationStarted()
     }
 
     @Keep
     @JvmStatic
     fun onEmulationStopped(status: Int) {
-        sEmulationActivity.get()!!.onEmulationStopped(status)
+        val emulationActivity = sEmulationActivity.get() ?: run {
+            Log.warning("[NativeLibrary] EmulationActivity is null, can't notify stop.")
+            return
+        }
+        emulationActivity.onEmulationStopped(status)
     }
 
     @Keep
     @JvmStatic
     fun onProgramChanged(programIndex: Int) {
-        sEmulationActivity.get()!!.onProgramChanged(programIndex)
+        val emulationActivity = sEmulationActivity.get() ?: run {
+            Log.warning("[NativeLibrary] EmulationActivity is null, can't notify program change.")
+            return
+        }
+        emulationActivity.onProgramChanged(programIndex)
     }
 
     /**

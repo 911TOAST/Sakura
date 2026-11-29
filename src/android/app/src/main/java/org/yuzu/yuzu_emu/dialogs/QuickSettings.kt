@@ -221,6 +221,7 @@ class QuickSettings(val emulationFragment: EmulationFragment) {
         val displayValue = "${slider.value.toInt()}$units"
         valueDisplay.text = displayValue
 
+        var sliderDirty = false
         slider.addOnChangeListener { _, value, chanhed ->
             if (chanhed) {
                 val intValue = value.toInt()
@@ -228,7 +229,9 @@ class QuickSettings(val emulationFragment: EmulationFragment) {
                     is AbstractShortSetting -> setting.setShort(intValue.toShort())
                     is AbstractIntSetting -> setting.setInt(intValue)
                 }
-                saveSettings()
+                // Saving the whole native config per tick is too expensive; it is
+                // persisted once when the slider is released instead.
+                sliderDirty = true
                 valueDisplay.text = "$intValue$units"
                 SuyuMotion.settleIn(valueDisplay)
             }
@@ -242,6 +245,10 @@ class QuickSettings(val emulationFragment: EmulationFragment) {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     drawer?.requestDisallowInterceptTouchEvent(false)
+                    if (sliderDirty) {
+                        sliderDirty = false
+                        saveSettings()
+                    }
                 }
             }
             false
