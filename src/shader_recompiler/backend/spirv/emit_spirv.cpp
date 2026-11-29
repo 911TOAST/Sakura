@@ -584,7 +584,9 @@ bool IsColorSource(const IR::Value& value, const std::unordered_set<IR::Inst*>& 
             return false;
         }
         const IR::Inst* const base{inst->Arg(0).InstRecursive()};
-        return IsTextureColor(*base) || relaxed.contains(base);
+        // Lookup only: the set stores non-owning pointers and nothing is mutated through base.
+        return IsTextureColor(*base) ||
+               relaxed.contains(const_cast<IR::Inst*>(base));
     }
     case IR::Opcode::CompositeInsertF32x4:
     case IR::Opcode::CompositeConstructF32x2:
