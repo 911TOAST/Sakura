@@ -100,6 +100,14 @@ VkDescriptorSet DescriptorAllocator::Commit() {
     return sets[index / SETS_GROW_RATE][index % SETS_GROW_RATE];
 }
 
+VkDescriptorSet DescriptorAllocator::Commit(u64* out_guard_tick) {
+    const size_t index = CommitResource();
+    if (out_guard_tick != nullptr) {
+        *out_guard_tick = ResourceTick(index);
+    }
+    return sets[index / SETS_GROW_RATE][index % SETS_GROW_RATE];
+}
+
 void DescriptorAllocator::Allocate(size_t begin, size_t end) {
     sets.push_back(AllocateDescriptors(end - begin));
 }

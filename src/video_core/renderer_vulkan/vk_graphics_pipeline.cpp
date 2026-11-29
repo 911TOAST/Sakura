@@ -16,6 +16,7 @@
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 
 #include "common/bit_field.h"
+#include "common/cityhash.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
@@ -647,7 +648,39 @@ void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         !render_area.uses_render_area && !needs_descriptor_cmd) {
         return;
     }
-    scheduler.Record([this, descriptor_data, bind_pipeline, bind_descriptors,
+    // Descriptor-set reuse cache (see DescriptorSetCacheEntry in the header): on a miss, commit a
+    // fresh set right here on the render thread (the allocator is otherwise touched only from the
+    // worker inside recorded lambdas; keeping every graphics Commit on one thread avoids a race).
+    // A 64-bit hash collision could in principle rebind a wrong set; with at most 32 live entries
+    // the odds are negligible and the payload is bound fresh on any miss.
+    VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
+    bool update_descriptors = true;
+    if (descriptor_set_layout && !uses_push_descriptor && bind_descriptors &&
+        Settings::values.renderer_descriptor_cache.GetValue()) {
+        const u64 payload_hash{Common::CityHash64(reinterpret_cast<const char*>(descriptor_data),
+                                                  descriptor_data_size)};
+        const u64 gpu_tick{scheduler.GetMasterSemaphore().KnownGpuTick()};
+        std::erase_if(descriptor_set_cache, [gpu_tick](const DescriptorSetCacheEntry& entry) {
+            return gpu_tick >= entry.guard_tick;
+        });
+        for (const DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+            if (entry.payload_hash == payload_hash) {
+                descriptor_set = entry.set;
+                update_descriptors = false;
+                break;
+            }
+        }
+        if (update_descriptors) {
+            u64 guard_tick{};
+            descriptor_set = descriptor_allocator.Commit(&guard_tick);
+            if (descriptor_set_cache.size() >= MAX_DESCRIPTOR_SET_CACHE_ENTRIES) {
+                descriptor_set_cache.clear();
+            }
+            descriptor_set_cache.push_back({payload_hash, descriptor_set, guard_tick});
+        }
+    }
+    scheduler.Record([this, descriptor_data, descriptor_set, update_descriptors, bind_pipeline,
+                      bind_descriptors,
                       push_rescaling_words,
                       rescaling_data = rescaling.Data(),
                       is_rescaling, update_rescaling,
@@ -682,10 +715,13 @@ void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         if (uses_push_descriptor) {
             cmdbuf.PushDescriptorSetWithTemplateKHR(*descriptor_update_template, *pipeline_layout,
                                                     0, descriptor_data);
-        } else {
-            const VkDescriptorSet descriptor_set{descriptor_allocator.Commit()};
-            const vk::Device& dev{device.GetLogical()};
-            dev.UpdateDescriptorSet(descriptor_set, *descriptor_update_template, descriptor_data);
+        } else if (descriptor_set != VK_NULL_HANDLE) {
+            // Pre-committed on the render thread: fresh payload updates the set, a cache hit
+            // re-binds the existing set with zero vkUpdateDescriptorSets calls.
+            if (update_descriptors) {
+                device.GetLogical().UpdateDescriptorSet(descriptor_set, *descriptor_update_template,
+                                                        descriptor_data);
+            }
             cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout, 0,
                                       descriptor_set, nullptr);
         }

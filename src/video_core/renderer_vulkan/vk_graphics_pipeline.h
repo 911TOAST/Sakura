@@ -114,7 +114,7 @@ public:
     /// frame's descriptor set. Instead of the full Configure chain this only re-reads the handle
     /// words themselves (a handful of u32 loads) and reports whether any of them moved. Must be
     /// called on the GPU thread, like Configure.
-    bool DescriptorHandlesUnchanged() {
+    bool DescriptorHandlesUnchanged() const {
         if (descriptor_handle_addresses.empty()) {
             return true;
         }
@@ -228,6 +228,18 @@ private:
     std::mutex build_mutex;
     std::atomic_bool is_built{false};
     bool uses_push_descriptor{false};
+
+    /// Descriptor-set reuse cache (renderer_descriptor_cache). Render-thread only, like Configure.
+    /// An entry is reusable only while its guard tick is still in flight: the allocator cannot
+    /// recycle (and rewrite) the set until the GPU passes that tick, so the set still holds the
+    /// payload the entry was created with.
+    struct DescriptorSetCacheEntry {
+        u64 payload_hash;
+        VkDescriptorSet set;
+        u64 guard_tick;
+    };
+    std::vector<DescriptorSetCacheEntry> descriptor_set_cache;
+    static constexpr size_t MAX_DESCRIPTOR_SET_CACHE_ENTRIES = 32;
 };
 
 } // namespace Vulkan

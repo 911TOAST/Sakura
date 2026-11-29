@@ -48,6 +48,11 @@ public:
 
     VkDescriptorSet Commit();
 
+    /// Commit that also reports the in-flight tick guarding the returned set: the set is
+    /// guaranteed unmodified (not recycled by a later Commit) until the GPU passes this tick.
+    /// Used by the descriptor-set reuse cache (GraphicsPipeline::ConfigureDraw).
+    VkDescriptorSet Commit(u64* out_guard_tick);
+
 private:
     explicit DescriptorAllocator(const Device& device_, MasterSemaphore& master_semaphore_,
                                  DescriptorBank& bank_, VkDescriptorSetLayout layout_);

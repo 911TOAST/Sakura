@@ -31,6 +31,9 @@ public:
 protected:
     size_t CommitResource();
 
+    /// Tick guarding the given resource: it becomes recyclable once the GPU passes it.
+    [[nodiscard]] u64 ResourceTick(size_t index) const noexcept { return ticks[index]; }
+
     /// Called when a chunk of resources have to be allocated.
     virtual void Allocate(size_t begin, size_t end) = 0;
 
