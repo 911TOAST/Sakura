@@ -758,6 +758,41 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
+                    BooleanSetting.RENDERER_MALI_FAST_MATH,
+                    titleId = R.string.renderer_mali_fast_math,
+                    descriptionId = R.string.renderer_mali_fast_math_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_NONUNIFORM_GATING,
+                    titleId = R.string.renderer_nonuniform_gating,
+                    descriptionId = R.string.renderer_nonuniform_gating_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_UMA_ZERO_COPY,
+                    titleId = R.string.renderer_uma_zero_copy,
+                    descriptionId = R.string.renderer_uma_zero_copy_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_DESCRIPTOR_CACHE,
+                    titleId = R.string.renderer_descriptor_cache,
+                    descriptionId = R.string.renderer_descriptor_cache_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_FAST_TLB,
+                    titleId = R.string.renderer_fast_tlb,
+                    descriptionId = R.string.renderer_fast_tlb_description
+                )
+            )
+            put(
+                SwitchSetting(
                     BooleanSetting.FORCE_IMPLICIT_LOD_EXPLICIT,
                     titleId = R.string.force_implicit_lod_explicit,
                     descriptionId = R.string.force_implicit_lod_explicit_description
