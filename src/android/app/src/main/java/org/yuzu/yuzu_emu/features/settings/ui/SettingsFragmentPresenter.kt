@@ -35,6 +35,7 @@ import org.yuzu.yuzu_emu.utils.DirectoryInitialization
 import org.yuzu.yuzu_emu.ui.theme.ThemeController
 import org.yuzu.yuzu_emu.utils.FullscreenHelper
 import org.yuzu.yuzu_emu.utils.FontManager
+import org.yuzu.yuzu_emu.utils.LosslessDllHelper
 import org.yuzu.yuzu_emu.utils.IconHelper
 import androidx.core.content.edit
 import androidx.fragment.app.FragmentActivity
@@ -45,7 +46,8 @@ class SettingsFragmentPresenter(
     private val adapter: SettingsAdapter,
     private var menuTag: MenuTag,
     private var activity: FragmentActivity?,
-    private val onPickFontFolder: () -> Unit = {}
+    private val onPickFontFolder: () -> Unit = {},
+    private val onImportLosslessDll: () -> Unit = {}
 ) {
     private var settingsList = ArrayList<SettingsItem>()
 
@@ -350,6 +352,18 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.RENDERER_REACTIVE_FLUSHING.key)
             add(BooleanSetting.MALI_AFRC.key)
             add(BooleanSetting.FRAME_GEN.key)
+            add(
+                RunnableSetting(
+                    titleId = R.string.frame_gen_import_dll,
+                    descriptionString = if (LosslessDllHelper.isInstalled()) {
+                        context.getString(R.string.frame_gen_dll_installed)
+                    } else {
+                        context.getString(R.string.frame_gen_dll_missing)
+                    },
+                    isRunnable = true,
+                    iconId = R.drawable.ic_folder_open
+                ) { onImportLosslessDll() }
+            )
             add(BooleanSetting.NATIVE_GPU_MODE.key)
             add(BooleanSetting.NO_WELL.key)
             add(BooleanSetting.ENABLE_BUFFER_HISTORY.key)

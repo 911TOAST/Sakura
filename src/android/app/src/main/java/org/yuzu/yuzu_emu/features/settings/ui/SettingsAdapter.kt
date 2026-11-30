@@ -35,6 +35,7 @@ import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.features.settings.model.Settings
 import org.yuzu.yuzu_emu.features.settings.model.view.*
 import org.yuzu.yuzu_emu.features.settings.ui.viewholder.*
+import org.yuzu.yuzu_emu.utils.LosslessDllHelper
 import org.yuzu.yuzu_emu.utils.ParamPackage
 import org.yuzu.yuzu_emu.utils.SuyuMotion
 
@@ -139,9 +140,16 @@ class SettingsAdapter(
             // Restore the off state while the user decides; frame generation only becomes active
             // after explicit confirmation.
             notifyItemChanged(position)
+            val dllMissing = !LosslessDllHelper.isInstalled()
+            val message = if (dllMissing) {
+                context.getString(R.string.frame_gen_warning) + "\n\n" +
+                    context.getString(R.string.frame_gen_dll_missing_enable)
+            } else {
+                context.getString(R.string.frame_gen_warning)
+            }
             SakuraDialogs.builder(fragment.requireContext())
                 .setTitle(R.string.frame_gen_warning_title)
-                .setMessage(R.string.frame_gen_warning)
+                .setMessage(message)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.frame_gen_enable_anyway) { _, _ ->
                     item.setChecked(true)

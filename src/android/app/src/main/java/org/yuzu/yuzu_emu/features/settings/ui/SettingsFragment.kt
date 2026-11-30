@@ -82,6 +82,24 @@ class SettingsFragment : Fragment() {
         Toast.makeText(requireContext(), R.string.font_folder_updated, Toast.LENGTH_SHORT).show()
     }
 
+    private val importLosslessDllLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val message = try {
+            LosslessDllHelper.import(requireContext(), uri)
+            getString(R.string.frame_gen_import_success)
+        } catch (e: Exception) {
+            getString(R.string.frame_gen_import_failed, e.message)
+        }
+        Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
+        presenter.loadSettingsList(notifyDataSetChanged = true)
+    }
+
+    private fun importLosslessDll() {
+        importLosslessDllLauncher.launch(arrayOf("*/*"))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val playerIndex = getPlayerIndex()
@@ -109,7 +127,8 @@ class SettingsFragment : Fragment() {
             settingsAdapter!!,
             args.menuTag,
             activity,
-            { pickFontFolderLauncher.launch(null) }
+            { pickFontFolderLauncher.launch(null) },
+            { importLosslessDll() }
         )
 
         val toolbarTitle = resolveToolbarTitle()
