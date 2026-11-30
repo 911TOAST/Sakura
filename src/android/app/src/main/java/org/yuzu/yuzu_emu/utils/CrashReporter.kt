@@ -68,7 +68,9 @@ object CrashReporter {
             return
         }
         runCatching {
-            val process = ProcessBuilder("logcat", "-d", "-b", "main", "-t", "400")
+            // The crash buffer carries the DEBUG lines (signal + native backtrace) that
+            // crash_dump64 prints; the main buffer usually only shows the aftermath.
+            val process = ProcessBuilder("logcat", "-d", "-b", "crash,main", "-t", "400")
                 .redirectErrorStream(true)
                 .start()
             val tail = process.inputStream.bufferedReader().use { it.readText() }
@@ -83,8 +85,8 @@ object CrashReporter {
                         appendLine("Emulation marker written at: ${marker.readText()}")
                         appendLine(
                             "The app died while emulating without a Java exception. " +
-                                "This is the tail of the app's own logcat, " +
-                                "most likely to contain the native crash:"
+                                "This is the tail of the app's own logcat (crash + main buffers), " +
+                                "most likely to contain the native crash backtrace:"
                         )
                         appendLine()
                         appendLine(tail)
