@@ -6,7 +6,6 @@
 <sub></sub>
 </summary>
 
-<img src="docs/assets/sakura-logo-loop.webp" alt="The Sakura logo animating: a glowing pink blossom over the wordmark, on a dark rounded card" width="760">
 
 </details>
 
