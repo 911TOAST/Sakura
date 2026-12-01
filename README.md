@@ -2,13 +2,16 @@
 
 <img src="docs/assets/24FPS.webp" alt="Sakura, a suyu-based Android emulator — the pink blossom logo glowing over a dark rounded card" width="760">
 
+**A Suyu fork built for Mali GPUs on MediaTek phones** 
+
 ----
 
-**a suyu fork built for Mali GPUs on MediaTek phones** (´｡• ᵕ •｡`)
 
 [![Download APK — arm64-v8a · Android](docs/assets/sakura-download-apk.webp)](https://github.com/911TOAST/Sakura/releases/latest)
 
 [![Changelog](docs/assets/sakura-btn-changelog.webp)](https://github.com/911TOAST/Sakura/releases) [![For Mali GPU — G710 · G615 · G57](docs/assets/sakura-btn-mali.webp)](#the-optimization-work) [![GPL-3.0 — Open Source](docs/assets/sakura-btn-gpl.webp)](LICENSE.txt)
+
+----
 
 [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-f2a4b8?style=flat)](LICENSE.txt)
 [![based on suyu](https://img.shields.io/badge/based%20on-suyu-b39ddb?style=flat)](https://github.com/suyu-emu/suyu-v0.0.4)
