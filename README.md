@@ -8,6 +8,8 @@
 
 [![Download APK — arm64-v8a · Android](docs/assets/sakura-download-apk.webp)](https://github.com/911TOAST/Sakura/releases/latest)
 
+[![Changelog](docs/assets/sakura-btn-changelog.webp)](https://github.com/911TOAST/Sakura/releases) [![For Mali GPU — G710 · G615 · G57](docs/assets/sakura-btn-mali.webp)](#the-optimization-work)
+
 [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-f2a4b8?style=flat)](LICENSE.txt)
 [![based on suyu](https://img.shields.io/badge/based%20on-suyu-b39ddb?style=flat)](https://github.com/suyu-emu/suyu-v0.0.4)
 [![platform](https://img.shields.io/badge/platform-Android%20only-3ddc84?style=flat&logo=android&logoColor=white)](#build-it)
