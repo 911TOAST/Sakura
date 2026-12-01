@@ -34,7 +34,9 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:backgroundTint="@android:color/transparent"
-                    app:icon="@drawable/ic_back"
+                    android:contentDescription="@string/back"
+                    android:tooltipText="@string/back"
+                    app:icon="@drawable/ic_m3_arrow_back"
                     app:iconSize="24dp"
                     app:iconTint="?attr/colorOnSurface"
                     app:strokeColor="?attr/colorOutline"
@@ -48,6 +50,8 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:backgroundTint="@android:color/transparent"
+                    android:contentDescription="@string/create_shortcut"
+                    android:tooltipText="@string/create_shortcut"
                     app:icon="@drawable/ic_shortcut"
                     app:iconSize="24dp"
                     app:iconTint="?attr/colorOnSurface"
@@ -64,15 +68,17 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                app:cardCornerRadius="32dp"
+                app:cardCornerRadius="28dp"
                 app:cardElevation="2dp">
 
                 <com.google.android.material.imageview.ShapeableImageView
                     android:id="@+id/image_game_screen"
                     android:layout_width="175dp"
                     android:layout_height="175dp"
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"
                     android:transitionName="game_artwork"
-                    app:shapeAppearanceOverlay="@style/ShapeAppearance.sakura.GameArtwork"
+                    app:shapeAppearanceOverlay="@style/ShapeAppearance.Suyu.Large"
                     tools:src="@drawable/default_icon" />
 
             </com.google.android.material.card.MaterialCardView>

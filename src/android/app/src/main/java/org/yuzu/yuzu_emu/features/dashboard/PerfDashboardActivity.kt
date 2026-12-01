@@ -22,20 +22,18 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
@@ -43,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -60,7 +59,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -68,6 +66,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
@@ -226,7 +225,10 @@ private fun DashboardScreen(onBack: () -> Unit) {
         }
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
@@ -255,9 +257,7 @@ private fun DashboardScreen(onBack: () -> Unit) {
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent
-                )
+                scrollBehavior = scrollBehavior
             )
         }
     ) { insets ->
@@ -418,13 +418,14 @@ private fun HeroCard(frames: FrameStats) {
 
             Spacer(Modifier.height(18.dp))
 
-            ProgressBar(
-                fraction = animatedBudget,
-                color = if (frames.running) heroOn else accent,
-                track = heroOn.copy(alpha = 0.15f),
+            LinearProgressIndicator(
+                progress = { animatedBudget.coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(8.dp)
+                    .height(8.dp),
+                color = if (frames.running) heroOn else accent,
+                trackColor = heroOn.copy(alpha = 0.18f),
+                strokeCap = StrokeCap.Round
             )
 
             Spacer(Modifier.height(10.dp))
@@ -455,7 +456,7 @@ private fun StatusBadge(running: Boolean) {
     // rather than another container tone.
     Surface(
         color = if (running) scheme.primary else scheme.surfaceContainerHighest,
-        shape = RoundedCornerShape(50)
+        shape = CircleShape
     ) {
         Text(
             text = stringResource(
@@ -573,34 +574,14 @@ private fun MemoryPanel(system: SystemStats) {
             "${formatMb(system.deviceFreeMb)} / ${formatMb(system.deviceTotalMb)}"
         )
         Spacer(Modifier.height(12.dp))
-        ProgressBar(
-            fraction = usedRatio,
-            color = MaterialTheme.colorScheme.primary,
+        LinearProgressIndicator(
+            progress = { usedRatio },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-        )
-    }
-}
-
-@Composable
-private fun ProgressBar(
-    fraction: Float,
-    color: Color,
-    modifier: Modifier = Modifier,
-    track: Color = MaterialTheme.colorScheme.surfaceContainerHighest
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(track)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(50))
-                .background(color)
+                .height(6.dp),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            strokeCap = StrokeCap.Round
         )
     }
 }

@@ -6,33 +6,31 @@ package org.yuzu.yuzu_emu.features.dashboard
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,9 +39,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -121,24 +120,26 @@ private fun SetupContent(state: AutoTuneUiState, engine: AutoTuneEngine) {
     )
 
     SectionLabel(stringResource(R.string.autotune_target_header))
-    TargetRow(
-        title = stringResource(R.string.autotune_target_max),
-        description = stringResource(R.string.autotune_target_max_desc),
-        selected = state.target == TuneTarget.MAX_FPS,
-        onSelect = { engine.setTarget(TuneTarget.MAX_FPS) }
-    )
-    TargetRow(
-        title = stringResource(R.string.autotune_target_balanced),
-        description = stringResource(R.string.autotune_target_balanced_desc),
-        selected = state.target == TuneTarget.BALANCED,
-        onSelect = { engine.setTarget(TuneTarget.BALANCED) }
-    )
-    TargetRow(
-        title = stringResource(R.string.autotune_target_stable),
-        description = stringResource(R.string.autotune_target_stable_desc),
-        selected = state.target == TuneTarget.STABLE,
-        onSelect = { engine.setTarget(TuneTarget.STABLE) }
-    )
+    Column(Modifier.selectableGroup()) {
+        TargetRow(
+            title = stringResource(R.string.autotune_target_max),
+            description = stringResource(R.string.autotune_target_max_desc),
+            selected = state.target == TuneTarget.MAX_FPS,
+            onSelect = { engine.setTarget(TuneTarget.MAX_FPS) }
+        )
+        TargetRow(
+            title = stringResource(R.string.autotune_target_balanced),
+            description = stringResource(R.string.autotune_target_balanced_desc),
+            selected = state.target == TuneTarget.BALANCED,
+            onSelect = { engine.setTarget(TuneTarget.BALANCED) }
+        )
+        TargetRow(
+            title = stringResource(R.string.autotune_target_stable),
+            description = stringResource(R.string.autotune_target_stable_desc),
+            selected = state.target == TuneTarget.STABLE,
+            onSelect = { engine.setTarget(TuneTarget.STABLE) }
+        )
+    }
 
     TonalNote(stringResource(R.string.autotune_warning))
 
@@ -183,7 +184,7 @@ private fun RunningContent(state: AutoTuneUiState, engine: AutoTuneEngine) {
                 Text(
                     text = stringResource(R.string.dashboard_fps),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
                 Spacer(Modifier.weight(1f))
@@ -194,16 +195,17 @@ private fun RunningContent(state: AutoTuneUiState, engine: AutoTuneEngine) {
                         "—"
                     },
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
             }
             Spacer(Modifier.height(16.dp))
-            ProgressBar(
-                fraction = state.windowProgress,
+            LinearProgressIndicator(
+                progress = { state.windowProgress.coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth().height(8.dp),
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                track = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.15f),
-                modifier = Modifier.fillMaxWidth().height(8.dp)
+                trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.18f),
+                strokeCap = StrokeCap.Round
             )
             Spacer(Modifier.height(8.dp))
             Text(
@@ -213,7 +215,7 @@ private fun RunningContent(state: AutoTuneUiState, engine: AutoTuneEngine) {
                     stringResource(R.string.autotune_measuring)
                 },
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
             )
         }
     }
@@ -265,13 +267,13 @@ private fun FinishedContent(state: AutoTuneUiState, engine: AutoTuneEngine, onDi
                 Text(
                     text = stringResource(R.string.dashboard_fps),
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
                 Spacer(Modifier.weight(1f))
                 Surface(
                     color = MaterialTheme.colorScheme.primary,
-                    shape = RoundedCornerShape(50)
+                    shape = CircleShape
                 ) {
                     Text(
                         text = gainText,
@@ -407,12 +409,17 @@ private fun TargetRow(title: String, description: String, selected: Boolean, onS
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onSelect)
-            .padding(vertical = 6.dp),
+            .heightIn(min = 48.dp)
+            .selectable(
+                selected = selected,
+                onClick = onSelect,
+                role = Role.RadioButton
+            )
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(selected = selected, onClick = null)
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(12.dp))
         Column {
             Text(
                 text = title,
@@ -465,7 +472,7 @@ private fun ResultRow(result: BenchmarkResult) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Surface(color = badgeColor, shape = RoundedCornerShape(50)) {
+        Surface(color = badgeColor, shape = CircleShape) {
             Text(
                 text = badge,
                 style = MaterialTheme.typography.labelSmall,
@@ -497,24 +504,6 @@ private fun ChangeRow(change: LeverChange) {
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface
-        )
-    }
-}
-
-@Composable
-private fun ProgressBar(
-    fraction: Float,
-    color: androidx.compose.ui.graphics.Color,
-    track: androidx.compose.ui.graphics.Color,
-    modifier: Modifier = Modifier
-) {
-    Box(modifier = modifier.clip(RoundedCornerShape(50)).background(track)) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .clip(RoundedCornerShape(50))
-                .background(color)
         )
     }
 }

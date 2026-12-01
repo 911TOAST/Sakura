@@ -86,15 +86,15 @@
             android:id="@+id/update_pill"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
+            android:layout_height="@dimen/m3_touch_target_size"
             android:layout_marginEnd="8dp"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
+            android:insetTop="6dp"
+            android:insetBottom="6dp"
             android:minWidth="0dp"
             android:paddingStart="14dp"
             android:paddingEnd="14dp"
             android:text="@string/update_pill"
-            android:textSize="12sp"
+            android:textAppearance="?attr/textAppearanceLabelMedium"
             android:visibility="gone"
             app:cornerRadius="18dp"
             tools:visibility="visible" />
@@ -102,7 +102,8 @@
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/view_button"
             style="@style/Widget.Suyu.IconButton"
-            android:contentDescription="@string/home_change_view">
+            android:contentDescription="@string/home_change_view"
+            android:tooltipText="@string/home_change_view">
 
             <ImageView
                 android:id="@+id/view_icon"
@@ -145,13 +146,12 @@
             android:background="@drawable/bg_count_pill"
             android:fontFamily="@font/google_sans_medium"
             android:includeFontPadding="false"
-            android:letterSpacing="0.01"
             android:paddingStart="10dp"
             android:paddingTop="5dp"
             android:paddingEnd="10dp"
             android:paddingBottom="5dp"
+            android:textAppearance="?attr/textAppearanceLabelMedium"
             android:textColor="?attr/colorOnSecondaryContainer"
-            android:textSize="12sp"
             tools:text="12 games" />
     </LinearLayout>
 
@@ -202,12 +202,13 @@
                     android:fontFamily="@font/google_sans_regular"
                     android:gravity="center_vertical|start"
                     android:hint="@string/home_search_games"
-                    android:imeOptions="flagNoFullscreen"
+                    android:imeOptions="flagNoFullscreen|actionSearch"
                     android:importantForAutofill="no"
                     android:includeFontPadding="false"
                     android:inputType="text"
                     android:letterSpacing="0.005"
                     android:maxLines="1"
+                    android:minHeight="@dimen/m3_touch_target_size"
                     android:paddingVertical="0dp"
                     android:singleLine="true"
                     android:textColor="?attr/colorOnSurface"
@@ -225,6 +226,7 @@
                 android:clickable="true"
                 android:contentDescription="@string/home_clear_search"
                 android:focusable="true"
+                android:tooltipText="@string/home_clear_search"
                 android:visibility="invisible">
 
                 <ImageView
@@ -345,27 +347,23 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="22dp"
-                    android:fontFamily="@font/google_sans_semibold"
                     android:gravity="center"
                     android:includeFontPadding="false"
-                    android:letterSpacing="0"
                     android:text="@string/empty_library_title"
-                    android:textColor="?attr/colorOnSurface"
-                    android:textSize="22sp" />
+                    android:textAppearance="?attr/textAppearanceHeadlineSmall"
+                    android:textColor="?attr/colorOnSurface" />
 
                 <TextView
                     android:id="@+id/notice_text"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:fontFamily="@font/google_sans_regular"
                     android:gravity="center"
-                    android:letterSpacing="0.005"
                     android:lineSpacingExtra="3dp"
                     android:maxWidth="320dp"
                     android:text="@string/empty_gamelist"
-                    android:textColor="?attr/colorOnSurfaceVariant"
-                    android:textSize="15sp" />
+                    android:textAppearance="?attr/textAppearanceBodyMedium"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/button_empty_add"

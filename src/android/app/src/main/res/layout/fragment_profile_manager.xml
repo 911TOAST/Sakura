@@ -22,7 +22,7 @@
             android:layout_height="?attr/actionBarSize"
             android:touchscreenBlocksFocus="false"
             app:title="@string/profile_manager"
-            app:navigationIcon="@drawable/ic_back"
+            app:navigationIcon="@drawable/ic_m3_arrow_back"
             app:titleCentered="false" />
 
     </com.google.android.material.appbar.AppBarLayout>

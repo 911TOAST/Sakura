@@ -41,7 +41,7 @@
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 android:importantForAccessibility="no"
-                android:src="@drawable/ic_m3_settings"
+                android:src="@drawable/ic_m3_developer_board"
                 app:tint="?attr/colorOnPrimaryContainer" />
 
         </FrameLayout>
@@ -54,7 +54,8 @@
             android:contentDescription="@string/delete"
             android:tooltipText="@string/delete"
             app:icon="@drawable/ic_delete"
-            app:iconTint="?attr/colorControlNormal"
+            app:iconTint="?attr/colorOnSurfaceVariant"
+            app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
 

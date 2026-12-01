@@ -15,22 +15,22 @@
 
     <item
         android:id="@+id/menu_settings"
-        android:icon="@drawable/ic_settings"
+        android:icon="@drawable/ic_m3_settings"
         android:title="@string/preferences_settings" />
 
     <item
         android:id="@+id/menu_quick_settings"
-        android:icon="@drawable/ic_settings"
+        android:icon="@drawable/ic_m3_tune"
         android:title="@string/quick_settings" />
 
     <item
         android:id="@+id/menu_quick_tweaks"
-        android:icon="@drawable/ic_settings"
+        android:icon="@drawable/ic_m3_developer_board"
         android:title="@string/tweaks_title" />
 
     <item
         android:id="@+id/menu_perf_dashboard"
-        android:icon="@drawable/ic_settings"
+        android:icon="@drawable/ic_m3_dashboard"
         android:title="@string/dashboard_title" />
 
     <item
@@ -67,7 +67,7 @@
     <item
         android:id="@+id/menu_lock_drawer"
         android:icon="@drawable/ic_unlock"
-        android:title="@string/emulation_input_overlay" />
+        android:title="@string/lock_drawer" />
 
     <item
         android:id="@+id/menu_exit"

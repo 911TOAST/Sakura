@@ -48,7 +48,7 @@ class DriverAdapter(private val driverViewModel: DriverViewModel) :
                 root.strokeWidth = context.resources.displayMetrics.density.roundToInt()
                 textBadge.setVisible(model.selected)
                 driverIcon.setImageResource(
-                    if (isSystemDriver) R.drawable.ic_m3_settings else R.drawable.ic_m3_speed
+                    if (isSystemDriver) R.drawable.ic_m3_developer_board else R.drawable.ic_m3_speed
                 )
 
                 title.text = model.title

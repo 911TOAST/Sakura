@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -46,8 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -118,7 +118,11 @@ private fun StoryScreen(onBack: () -> Unit) {
     val top = topPlaytimeGames(data, 5)
     val maxSeconds = top.firstOrNull()?.second?.seconds ?: 0L
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
                 title = {
@@ -138,7 +142,7 @@ private fun StoryScreen(onBack: () -> Unit) {
                         enabled = loaded && total > 0
                     ) { Text(stringResource(R.string.playtime_share)) }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                scrollBehavior = scrollBehavior
             )
         }
     ) { padding ->
@@ -159,7 +163,8 @@ private fun StoryScreen(onBack: () -> Unit) {
                 }
             } else if (total == 0L) {
                 Card(
-                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     )
@@ -185,7 +190,8 @@ private fun StoryScreen(onBack: () -> Unit) {
                 // One container with dividers instead of a card per game: the ranking reads as a
                 // single list and stops competing with the hero card above it.
                 Card(
-                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     )
@@ -213,7 +219,8 @@ private fun StoryScreen(onBack: () -> Unit) {
 @Composable
 private fun HeroCard(totalSeconds: Long, gameCount: Int, sessions: Int) {
     Card(
-        shape = RoundedCornerShape(32.dp),
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -228,7 +235,7 @@ private fun HeroCard(totalSeconds: Long, gameCount: Int, sessions: Int) {
             Text(
                 stringResource(R.string.playtime_hero_subtitle, gameCount, sessions),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
             )
         }
     }
@@ -238,7 +245,7 @@ private fun HeroCard(totalSeconds: Long, gameCount: Int, sessions: Int) {
 private fun StatCard(modifier: Modifier, label: String, value: String) {
     Card(
         modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
         )
@@ -280,7 +287,7 @@ private fun MostPlayedRow(game: Game?, path: String, playtime: GamePlaytime, max
             Image(
                 bitmap.asImageBitmap(),
                 contentDescription = stringResource(R.string.playtime_cover),
-                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)),
+                modifier = Modifier.size(56.dp).clip(MaterialTheme.shapes.small),
                 contentScale = ContentScale.Crop
             )
         } else {
@@ -289,7 +296,7 @@ private fun MostPlayedRow(game: Game?, path: String, playtime: GamePlaytime, max
             Box(
                 Modifier
                     .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surfaceContainerHighest),
                 contentAlignment = Alignment.Center
             ) {
@@ -314,7 +321,8 @@ private fun MostPlayedRow(game: Game?, path: String, playtime: GamePlaytime, max
                 },
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                strokeCap = StrokeCap.Round
             )
         }
         Text(

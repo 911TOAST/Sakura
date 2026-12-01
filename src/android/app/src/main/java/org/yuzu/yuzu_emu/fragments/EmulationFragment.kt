@@ -804,7 +804,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             )
         }
 
-        MaterialAlertDialogBuilder(context)
+        SakuraDialogs.builder(context)
             .setTitle(R.string.freeze_title)
             .setMessage(R.string.freeze_dialog_message)
             .setView(scroll)

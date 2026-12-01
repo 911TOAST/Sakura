@@ -7,20 +7,22 @@ import android.content.Intent
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -38,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -166,30 +169,32 @@ private fun TweaksSheet(activity: ComponentActivity, onDismiss: () -> Unit) {
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            SpeedRow(
-                label = stringResource(R.string.tweaks_standard),
-                selected = sheet.mode == SpeedMode.STANDARD,
-                onSelect = {
-                    NativeLibrary.setStandardSpeedLimit(true)
-                    sheet = sheet.copy(mode = SpeedMode.STANDARD)
-                }
-            )
-            SpeedRow(
-                label = stringResource(R.string.tweaks_turbo),
-                selected = sheet.mode == SpeedMode.TURBO,
-                onSelect = {
-                    NativeLibrary.setTurboSpeedLimit(true)
-                    sheet = sheet.copy(mode = SpeedMode.TURBO)
-                }
-            )
-            SpeedRow(
-                label = stringResource(R.string.tweaks_slow),
-                selected = sheet.mode == SpeedMode.SLOW,
-                onSelect = {
-                    NativeLibrary.setSlowSpeedLimit(true)
-                    sheet = sheet.copy(mode = SpeedMode.SLOW)
-                }
-            )
+            Column(Modifier.selectableGroup()) {
+                SpeedRow(
+                    label = stringResource(R.string.tweaks_standard),
+                    selected = sheet.mode == SpeedMode.STANDARD,
+                    onSelect = {
+                        NativeLibrary.setStandardSpeedLimit(true)
+                        sheet = sheet.copy(mode = SpeedMode.STANDARD)
+                    }
+                )
+                SpeedRow(
+                    label = stringResource(R.string.tweaks_turbo),
+                    selected = sheet.mode == SpeedMode.TURBO,
+                    onSelect = {
+                        NativeLibrary.setTurboSpeedLimit(true)
+                        sheet = sheet.copy(mode = SpeedMode.TURBO)
+                    }
+                )
+                SpeedRow(
+                    label = stringResource(R.string.tweaks_slow),
+                    selected = sheet.mode == SpeedMode.SLOW,
+                    onSelect = {
+                        NativeLibrary.setSlowSpeedLimit(true)
+                        sheet = sheet.copy(mode = SpeedMode.SLOW)
+                    }
+                )
+            }
 
             HorizontalDivider(
                 modifier = Modifier.padding(vertical = 12.dp),
@@ -298,40 +303,28 @@ private fun TweaksSheet(activity: ComponentActivity, onDismiss: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
 
-            Button(
+            FilledTonalButton(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     showAutoTuneSheet(activity)
                     onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                )
+                }
             ) {
-                Text(
-                    text = stringResource(R.string.autotune_title),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Text(text = stringResource(R.string.autotune_title))
             }
 
             Spacer(Modifier.height(8.dp))
 
-            Button(
+            FilledTonalButton(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = {
                     activity.startActivity(
                         Intent(activity, PerfDashboardActivity::class.java)
                     )
                     onDismiss()
-                },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                )
+                }
             ) {
-                Text(
-                    text = stringResource(R.string.tweaks_dashboard),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Text(text = stringResource(R.string.tweaks_dashboard))
             }
         }
     }
@@ -350,13 +343,18 @@ private fun SpeedRow(label: String, selected: Boolean, onSelect: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onSelect)
+            .heightIn(min = 48.dp)
+            .selectable(
+                selected = selected,
+                onClick = onSelect,
+                role = Role.RadioButton
+            )
             .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.Start,
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(selected = selected, onClick = null)
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(12.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
@@ -374,6 +372,12 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                onValueChange = onChange,
+                role = Role.Switch
+            )
             .padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -382,8 +386,8 @@ private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Un
             text = label,
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
         )
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

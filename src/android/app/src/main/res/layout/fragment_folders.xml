@@ -24,7 +24,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="?attr/actionBarSize"
                 android:touchscreenBlocksFocus="false"
-                app:navigationIcon="@drawable/ic_back"
+                app:navigationIcon="@drawable/ic_m3_arrow_back"
                 app:title="@string/game_folders" />
 
         </com.google.android.material.appbar.AppBarLayout>

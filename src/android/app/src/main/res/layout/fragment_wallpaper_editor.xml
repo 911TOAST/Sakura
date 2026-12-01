@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:background="@color/suyu_surface">
+    android:orientation="vertical" android:background="?attr/colorSurface">
 
     <com.google.android.material.appbar.MaterialToolbar android:id="@+id/wallpaper_toolbar"
         android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="56dp"
@@ -16,7 +16,7 @@
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent" android:layout_height="match_parent"
             android:clickable="false" android:focusable="false"
-            app:cardBackgroundColor="@color/suyu_surface" app:cardCornerRadius="32dp" app:cardElevation="0dp">
+            app:cardBackgroundColor="?attr/colorSurface" app:cardCornerRadius="32dp" app:cardElevation="0dp">
             <include android:id="@+id/wallpaper_preview_card" layout="@layout/wallpaper_preview"
                 android:layout_width="match_parent" android:layout_height="match_parent" />
         </com.google.android.material.card.MaterialCardView>

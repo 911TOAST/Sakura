@@ -25,7 +25,10 @@
                 android:id="@+id/icon_no_results"
                 android:layout_width="match_parent"
                 android:layout_height="80dp"
-                android:src="@drawable/ic_search" />
+                android:contentDescription="@null"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_m3_search"
+                app:tint="?attr/colorOnSurfaceVariant" />
 
             <com.google.android.material.textview.MaterialTextView
                 android:id="@+id/notice_text"
@@ -77,8 +80,10 @@
                     android:layout_height="wrap_content"
                     android:layout_gravity="center_vertical"
                     android:layout_marginStart="8dp"
+                    android:contentDescription="@string/back"
+                    android:tooltipText="@string/back"
                     app:backgroundTint="@android:color/transparent"
-                    app:icon="@drawable/ic_back" />
+                    app:icon="@drawable/ic_m3_arrow_back" />
 
                 <EditText
                     android:id="@+id/search_text"
@@ -86,9 +91,11 @@
                     android:layout_height="match_parent"
                     android:background="@android:color/transparent"
                     android:hint="@string/search_settings"
-                    android:imeOptions="flagNoFullscreen"
+                    android:imeOptions="flagNoFullscreen|actionSearch"
+                    android:importantForAutofill="no"
                     android:inputType="text"
-                    android:maxLines="1" />
+                    android:maxLines="1"
+                    android:textAppearance="?attr/textAppearanceBodyLarge" />
 
             </LinearLayout>
 
@@ -99,9 +106,11 @@
                 android:layout_height="wrap_content"
                 android:layout_gravity="center_vertical|end"
                 android:layout_marginEnd="8dp"
+                android:contentDescription="@string/clear"
+                android:tooltipText="@string/clear"
                 android:visibility="invisible"
                 app:backgroundTint="@android:color/transparent"
-                app:icon="@drawable/ic_clear"
+                app:icon="@drawable/ic_m3_close"
                 tools:visibility="visible" />
 
         </com.google.android.material.card.MaterialCardView>

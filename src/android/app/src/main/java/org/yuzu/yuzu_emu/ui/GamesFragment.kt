@@ -476,7 +476,7 @@ class GamesFragment : Fragment() {
                     GameAdapter.VIEW_TYPE_GRID_COMPACT -> R.drawable.ic_m3_view_module
                     GameAdapter.VIEW_TYPE_LIST -> R.drawable.ic_m3_view_agenda
                     GameAdapter.VIEW_TYPE_CAROUSEL -> R.drawable.ic_m3_view_carousel
-                    GameAdapter.VIEW_TYPE_CINEMA -> R.drawable.ic_m3_view_agenda
+                    GameAdapter.VIEW_TYPE_CINEMA -> R.drawable.ic_album
                     GameAdapter.VIEW_TYPE_LANDSCAPE_SHOWCASE -> R.drawable.ic_m3_view_module
                     else -> R.drawable.ic_m3_grid_view
                 }

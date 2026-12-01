@@ -20,7 +20,7 @@
             android:layout_width="match_parent"
             android:layout_height="?attr/actionBarSize"
             android:touchscreenBlocksFocus="false"
-            app:navigationIcon="@drawable/ic_back"
+            app:navigationIcon="@drawable/ic_m3_arrow_back"
             app:title="@string/about" />
 
     </com.google.android.material.appbar.AppBarLayout>
@@ -177,7 +177,7 @@
                                 android:layout_gravity="center"
                                 android:contentDescription="@null"
                                 android:importantForAccessibility="no"
-                                android:src="@drawable/ic_m3_new_releases"
+                                android:src="@drawable/ic_two_users"
                                 app:tint="?attr/colorOnPrimaryContainer" />
 
                         </FrameLayout>
@@ -343,7 +343,7 @@
                             android:id="@+id/neotron_banner"
                             android:layout_width="0dp"
                             android:layout_height="112dp"
-                            android:contentDescription="@string/neotron_credit_title"
+                            android:contentDescription="@null"
                             android:importantForAccessibility="no"
                             android:scaleType="centerCrop"
                             android:src="@drawable/neotron_banner_2"
@@ -403,9 +403,9 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="24dp"
-                    android:alpha="0.6"
                     android:gravity="center_horizontal"
                     android:textAlignment="center"
+                    android:textColor="?attr/colorOnSurfaceVariant"
                     tools:text="mainline (0.0.4-abc123)" />
 
             </LinearLayout>

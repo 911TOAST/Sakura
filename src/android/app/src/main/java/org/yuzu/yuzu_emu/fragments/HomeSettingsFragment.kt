@@ -119,7 +119,7 @@ class HomeSettingsFragment : Fragment() {
                 HomeSetting(
                     R.string.wallpapers_title,
                     R.string.wallpapers_description,
-                    R.drawable.ic_m3_folder_open,
+                    R.drawable.ic_album,
                     {
                         val action = HomeNavigationDirections.actionGlobalSettingsSubscreenActivity(
                             SettingsSubscreen.WALLPAPERS,
@@ -158,7 +158,7 @@ class HomeSettingsFragment : Fragment() {
                 HomeSetting(
                     R.string.tweaks_title,
                     R.string.tweaks_description,
-                    R.drawable.ic_m3_speed,
+                    R.drawable.ic_frames,
                     { showTweaksSheet(mainActivity) }
                 )
             )
@@ -222,7 +222,7 @@ class HomeSettingsFragment : Fragment() {
                 HomeSetting(
                     R.string.gpu_driver_manager,
                     R.string.install_gpu_driver_description,
-                    R.drawable.ic_build,
+                    R.drawable.ic_m3_developer_board,
                     {
                         val action = HomeNavigationDirections.actionGlobalSettingsSubscreenActivity(
                             SettingsSubscreen.DRIVER_MANAGER,
@@ -366,7 +366,7 @@ class HomeSettingsFragment : Fragment() {
                 HomeSetting(
                     R.string.share_gpu_log,
                     R.string.share_gpu_log_description,
-                    R.drawable.ic_log,
+                    R.drawable.ic_graphics,
                     { shareGpuLog() }
                 )
             )

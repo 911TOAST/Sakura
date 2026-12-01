@@ -3,68 +3,65 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="320dp"
     android:layout_height="wrap_content"
-    app:cardCornerRadius="16dp"
-    app:cardElevation="8dp"
-    app:cardBackgroundColor="#CC222222">
+    app:cardBackgroundColor="?attr/colorSurfaceContainerHigh"
+    app:cardCornerRadius="28dp"
+    app:cardElevation="6dp"
+    app:strokeWidth="0dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="12dp">
+        android:padding="16dp">
 
         <com.google.android.material.textview.MaterialTextView
             android:id="@+id/scaleValueText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="1.0x"
-            android:textAppearance="?attr/textAppearanceBody1"
-            android:gravity="center"
             android:layout_marginBottom="4dp"
-            android:textColor="#FFFFFF"
-            android:textStyle="bold" />
+            android:gravity="center"
+            android:text="1.0x"
+            android:textAppearance="?attr/textAppearanceTitleMedium"
+            android:textColor="?attr/colorOnSurface" />
 
         <com.google.android.material.slider.Slider
             android:id="@+id/scaleSlider"
+            style="@style/SuyuSlider"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:valueFrom="0.5"
-            android:valueTo="4.0"
+            android:layout_marginBottom="8dp"
             android:stepSize="0.1"
             android:value="1.0"
-            android:layout_marginBottom="8dp"
-            app:trackColorActive="@color/neon_border_gradient_start"
-            app:trackColorInactive="@color/neon_border_gradient_end"
-            app:tickColor="@color/neon_border_gradient_start"/>
+            android:valueFrom="0.5"
+            android:valueTo="4.0" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="end">
+            android:gravity="end"
+            android:orientation="horizontal">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/resetButton"
-                style="@style/Widget.Material3.Button.TextButton"
+                style="@style/SuyuButton.Text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/reset"
-                android:layout_marginEnd="4dp" />
+                android:layout_marginEnd="4dp"
+                android:text="@string/reset" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/cancelButton"
-                style="@style/Widget.Material3.Button.TextButton"
+                style="@style/SuyuButton.Text"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@android:string/cancel"
-                android:layout_marginEnd="4dp" />
+                android:layout_marginEnd="4dp"
+                android:text="@android:string/cancel" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/confirmButton"
-                style="@style/Widget.Material3.Button"
+                style="@style/SuyuButton.Primary"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:backgroundTint="@color/neon_button_secondary_bg"
-                android:textColor="@color/neon_border_gradient_end"
                 android:text="@string/confirm" />
 
         </LinearLayout>

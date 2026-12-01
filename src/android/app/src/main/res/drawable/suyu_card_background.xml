@@ -2,8 +2,8 @@
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
 
-    <solid android:color="@color/neon_card_background" />
+    <solid android:color="?attr/colorSurfaceContainerHigh" />
 
-    <corners android:radius="16dp" />
+    <corners android:radius="28dp" />
 
 </shape>
