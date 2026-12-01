@@ -223,7 +223,15 @@ void Maxwell3D::ProcessMacro(Core::System& system, u32 method, const u32* base_s
 }
 
 void Maxwell3D::RefreshParametersImpl() {
-    if (!Settings::IsGPULevelHigh()) {
+    // Two independent gates, either of which allows the refresh:
+    // 1. GpuAccuracy::High: always refresh, matching upstream semantics.
+    // 2. Dirty-gate: the DMA pusher computes memory_manager.IsMemoryDirty() per command header
+    //    (DmaPusher::Step, dma_pusher.cpp) and ProcessMacro folds it into current_macro_dirty.
+    //    When the guest actually rewrote macro arguments since they were read, the parameters
+    //    are stale at ANY accuracy level and must be re-read; when nothing changed, re-reading
+    //    is pure bandwidth. This keeps macro-argument correctness without paying for a blanket
+    //    High-accuracy readback on every macro call.
+    if (!Settings::IsGPULevelHigh() && !current_macro_dirty) {
         return;
     }
     size_t current_index = 0;

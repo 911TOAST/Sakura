@@ -392,7 +392,11 @@ void SetupSignedNanCapabilities(const Profile& profile, const IR::Program& progr
     // signed zeroes blocks the Mali compiler from fusing FMUL+FADD into FMA, reassociating math
     // and narrowing intermediates; dropping it re-enables those transforms (SetupDenormControl
     // emits DenormFlushToZero 32 above so denormal behaviour stays defined).
-    if (!profile.mali_fast_math && profile.support_fp32_signed_zero_nan_preserve) {
+    // Fragment-only: vertex/tessellation/geometry stages keep the strict FP32 guarantee so
+    // clip-space coordinates, depth interpolation and primitive assembly stay exact (no
+    // Z-fighting seams or cracking); only fragment colour math pays the relaxed contract.
+    if ((!profile.mali_fast_math || program.stage == Stage::Fragment) &&
+        profile.support_fp32_signed_zero_nan_preserve) {
         ctx.AddCapability(spv::Capability::SignedZeroInfNanPreserve);
         ctx.AddExecutionMode(main_func, spv::ExecutionMode::SignedZeroInfNanPreserve, 32U);
     }

@@ -226,6 +226,13 @@ void ApplyPerformanceProfile() {
     // device and pipeline cache are constructed so every subsystem picks them up.
     values.use_asynchronous_shaders.SetValue(true);
     values.use_vulkan_driver_pipeline_cache.SetValue(true);
+    // VK_EXT_graphics_pipeline_library: pre-built stage/state sub-libraries fast-link into a
+    // usable pipeline on first encounter, then an optimized LTO link runs in the background
+    // (vk_graphics_pipeline.cpp LinkOptimized). The pipeline code self-validates: use_gpl is
+    // only taken when the driver reports graphicsPipelineLibraryFastLinking, and fast-link
+    // failure falls back to the monolithic path (gpl_active = false), so enabling the setting
+    // here is safe on drivers without the extension or with broken fast linking.
+    values.use_graphics_pipeline_library.SetValue(true);
     values.use_disk_shader_cache.SetValue(true);
     values.native_gpu_mode.SetValue(true);
     values.use_asynchronous_gpu_emulation.SetValue(true);

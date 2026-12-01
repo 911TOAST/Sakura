@@ -99,10 +99,10 @@ struct GPU::Impl {
 
     /// Synchronizes CPU writes with Host GPU memory.
     void InvalidateGPUCache() {
-        std::function<void(PAddr, size_t)> callback_writes([this](PAddr address, size_t size) {
-            renderer->ReadRasterizer()->OnCacheInvalidation(address, size);
-        });
-        system.GatherGPUDirtyMemory(callback_writes);
+        // The callback is constructed once and reused: InvalidateGPUCache is called from the
+        // CPU write path on every inner cache invalidation, and building a std::function there
+        // (even with small-buffer storage) costs a construction + indirect-call setup each time.
+        system.GatherGPUDirtyMemory(cache_invalidation_callback);
     }
 
     /// Signal the ending of command list.
@@ -301,6 +301,15 @@ struct GPU::Impl {
 
     std::unique_ptr<VideoCore::RendererBase> renderer;
     const bool use_nvdec;
+
+    /// Reused dirty-memory callback for InvalidateGPUCache (see comment there). Built once;
+    /// only dereferences the renderer when actually invoked, after BindRenderer.
+    std::function<void(PAddr, size_t)> cache_invalidation_callback =
+        [this](PAddr address, size_t size) {
+            if (renderer) {
+                renderer->ReadRasterizer()->OnCacheInvalidation(address, size);
+            }
+        };
 
     s32 new_channel_id{1};
     /// Shader build notifier
