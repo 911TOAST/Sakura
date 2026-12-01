@@ -2,9 +2,6 @@
 
 <img src="docs/assets/24FPS.webp" alt="Sakura, a suyu-based Android emulator — the pink blossom logo glowing over a dark rounded card" width="760">
 
-    Sakura
-
-
 ----
 
 **a suyu fork built for Mali GPUs on MediaTek phones** (´｡• ᵕ •｡`)
