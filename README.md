@@ -1,30 +1,26 @@
 <div align="center">
 
-<details>
-<summary>
-<img src="docs/assets/sakura-banner.png" alt="Sakura, a suyu-based Android emulator" width="760">
-<sub></sub>
-</summary>
+<img src="docs/assets/24FPS.webp" alt="Sakura, a suyu-based Android emulator — the pink blossom logo glowing over a dark rounded card" width="760">
 
-<img src="docs/assets/sakura-logo-loop.webp" alt="The Sakura logo animating: a glowing pink blossom over the wordmark, on a dark rounded card" width="760">
+**A Suyu fork built for Mali GPUs on MediaTek phones** 
 
-</details>
+----
 
-**a suyu fork built for Mali GPUs on MediaTek phones** (´｡• ᵕ •｡`)
 
-[![license](https://img.shields.io/badge/license-GPL--3.0--or--later-f2a4b8?style=flat-square)](LICENSE.txt)
-[![based on suyu](https://img.shields.io/badge/based%20on-suyu-f2a4b8?style=flat-square)](https://github.com/suyu-emu/suyu-v0.0.4)
-[![platform](https://img.shields.io/badge/platform-Android%20only-f2a4b8?style=flat-square)](#build-it)
-[![CI](https://img.shields.io/badge/builds-GitHub%20Actions-f2a4b8?style=flat-square)](../../actions)
+[![Download APK — arm64-v8a · Android](docs/assets/sakura-download-apk.webp)](https://github.com/911TOAST/Sakura/releases/latest)
 
-[status](#status-experimental) ·
-[what you get](#what-you-get) ·
-[optimization](#the-optimization-work) ·
-[build](#build-it) ·
-[legal](#legal) ·
-[credits](#credits)
+[![Changelog](docs/assets/sakura-btn-changelog.webp)](https://github.com/911TOAST/Sakura/releases) [![For Mali GPU — G710 · G615 · G57](docs/assets/sakura-btn-mali.webp)](#the-optimization-work) [![GPL-3.0 — Open Source](docs/assets/sakura-btn-gpl.webp)](LICENSE.txt)
 
-[discord](https://discord.gg/mzFQadXBJ)
+----
+
+[![license](https://img.shields.io/badge/license-GPL--3.0--or--later-f2a4b8?style=flat)](LICENSE.txt)
+[![based on suyu](https://img.shields.io/badge/based%20on-suyu-b39ddb?style=flat)](https://github.com/suyu-emu/suyu-v0.0.4)
+[![platform](https://img.shields.io/badge/platform-Android%20only-3ddc84?style=flat&logo=android&logoColor=white)](#build-it)
+[![CI](https://img.shields.io/badge/builds-GitHub%20Actions-24292f?style=flat&logo=github&logoColor=white)](../../actions)
+
+[![status](https://img.shields.io/badge/🌸-experimental-f2a4b8?style=flat)](#status-experimental) [![features](https://img.shields.io/badge/✦-what%20you%20get-f2a4b8?style=flat)](#what-you-get) [![optimization](https://img.shields.io/badge/⚡-optimization-f2a4b8?style=flat)](#the-optimization-work) [![build](https://img.shields.io/badge/🛠️-build-f2a4b8?style=flat)](#build-it) [![legal](https://img.shields.io/badge/⚖️-legal-f2a4b8?style=flat)](#legal) [![credits](https://img.shields.io/badge/💗-credits-f2a4b8?style=flat)](#credits)
+
+[![discord](https://img.shields.io/badge/discord-join%20us-5865F2?style=flat&logo=discord&logoColor=white)](https://discord.gg/mzFQadXBJ)
 </div>
 
 ---
