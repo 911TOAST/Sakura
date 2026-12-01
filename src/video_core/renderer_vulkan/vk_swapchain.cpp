@@ -279,9 +279,20 @@ void Swapchain::Present(VkSemaphore render_semaphore) {
 
 void Swapchain::Present(VkSemaphore render_semaphore, u32 presented_image) {
     const auto present_queue{device.GetPresentQueue()};
-    const VkPresentInfoKHR present_info{
-        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+    const u64 present_id = ++present_id_counter;
+    pending_present_time = VkPresentTimeGOOGLE{
+        .presentID = present_id,
+        .desiredPresentTime = NextDesiredPresentTime(),
+    };
+    VkPresentTimesInfoGOOGLE present_times{
+        .sType = VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE,
         .pNext = nullptr,
+        .swapchainCount = 1,
+        .pTimes = &pending_present_time,
+    };
+    VkPresentInfoKHR present_info{
+        .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+        .pNext = past_timing_fn ? &present_times : nullptr,
         .waitSemaphoreCount = render_semaphore ? 1U : 0U,
         .pWaitSemaphores = &render_semaphore,
         .swapchainCount = 1,
@@ -306,6 +317,63 @@ void Swapchain::Present(VkSemaphore render_semaphore, u32 presented_image) {
         LOG_CRITICAL(Render_Vulkan, "Failed to present with error {}", string_VkResult(result));
         break;
     }
+    // Sample the compositor's actual scanout timestamps to keep the pacing target aligned with
+    // real display ticks (and to converge when the present was late).
+    if (past_timing_fn) {
+        u32 count{};
+        if (past_timing_fn(*device.GetLogical(), *swapchain, &count, nullptr) == VK_SUCCESS &&
+            count > 0) {
+            static thread_local std::vector<VkPastPresentationTimingGOOGLE> timings;
+            timings.resize(count);
+            if (past_timing_fn(*device.GetLogical(), *swapchain, &count, timings.data()) ==
+                VK_SUCCESS) {
+                for (const auto& timing : timings) {
+                    if (timing.actualPresentTime != 0) {
+                        last_actual_present_time = timing.actualPresentTime;
+                    }
+                    frames_since_present_time = 0;
+                }
+            }
+        } else {
+            ++frames_since_present_time;
+        }
+    }
+}
+
+bool Swapchain::InitDisplayTiming() {
+    if (!device.IsExtDisplayTimingSupported()) {
+        return false;
+    }
+    const auto gpa = device.GetDispatchLoader().vkGetDeviceProcAddr;
+    past_timing_fn = reinterpret_cast<PFN_vkGetPastPresentationTimingGOOGLE>(
+        gpa(*device.GetLogical(), "vkGetPastPresentationTimingGOOGLE"));
+    refresh_cycle_fn = reinterpret_cast<PFN_vkGetRefreshCycleDurationGOOGLE>(
+        gpa(*device.GetLogical(), "vkGetRefreshCycleDurationGOOGLE"));
+    if (!past_timing_fn || !refresh_cycle_fn) {
+        past_timing_fn = nullptr;
+        refresh_cycle_fn = nullptr;
+        return false;
+    }
+    VkRefreshCycleDurationGOOGLE refresh_cycle{};
+    if (refresh_cycle_fn(*device.GetLogical(), *swapchain, &refresh_cycle) != VK_SUCCESS ||
+        refresh_cycle.refreshDuration == 0) {
+        past_timing_fn = nullptr;
+        refresh_cycle_fn = nullptr;
+        return false;
+    }
+    refresh_duration_ns = refresh_cycle.refreshDuration;
+    LOG_INFO(Render_Vulkan, "[Swapchain] VK_GOOGLE_display_timing pacing enabled (refresh={}ns)",
+             refresh_duration_ns);
+    return true;
+}
+
+u64 Swapchain::NextDesiredPresentTime() {
+    // Target one refresh interval after the last observed scanout. Zero means "no preference"
+    // until the compositor has reported at least one actual present.
+    if (!past_timing_fn || last_actual_present_time == 0) {
+        return 0;
+    }
+    return last_actual_present_time + refresh_duration_ns;
 }
 
 void Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities) {
@@ -458,6 +526,9 @@ void Swapchain::CreateSwapchain(const VkSurfaceCapabilitiesKHR& capabilities) {
     }
 
     extent = swapchain_ci.imageExtent;
+    // VK_GOOGLE_display_timing: pace presents against compositor scanout instead of CPU
+    // wall-clock deltas. Optional; the legacy pacing path is unchanged when absent.
+    InitDisplayTiming();
 
     images = swapchain.GetImages();
     image_count = static_cast<u32>(images.size());

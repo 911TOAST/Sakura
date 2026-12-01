@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <limits>
+#include <span>
 
 #include "video_core/buffer_cache/buffer_cache_base.h"
 #include "video_core/buffer_cache/memory_tracker_base.h"
@@ -45,6 +46,35 @@ public:
     [[nodiscard]] bool IsRegionUsed(u64 offset, u64 size) const noexcept;
 
     void MarkUsage(u64 offset, u64 size) noexcept;
+
+    /// Direct host write into the buffer's mapped memory, bypassing the staging buffer,
+    /// vkCmdCopyBuffer and the transfer barrier. Only safe when every copy's region is idle:
+    /// not used by work in the current submission (IsRegionUsed) and the last submission that
+    /// touched the buffer has completed on the GPU (timeline check). Returns false when any
+    /// copy cannot be written directly; the caller then falls back to the staging path.
+    template <typename Fill>
+    bool TryDirectUpload(std::span<const BufferCopy> copies, Fill&& fill) {
+        if (is_null || !buffer.IsHostVisible()) {
+            return false;
+        }
+        if (last_usage_tick != 0 &&
+            last_usage_tick > scheduler->GetMasterSemaphore().KnownGpuTick()) {
+            return false;
+        }
+        std::span<u8> mapped = buffer.Mapped();
+        for (const BufferCopy& copy : copies) {
+            if (copy.dst_offset + copy.size > mapped.size() ||
+                IsRegionUsed(copy.dst_offset, copy.size)) {
+                return false;
+            }
+        }
+        for (const BufferCopy& copy : copies) {
+            fill(mapped.data() + copy.dst_offset, copy);
+            buffer.Flush(copy.dst_offset, copy.size); // No-op on coherent memory.
+            MarkUsage(copy.dst_offset, copy.size);
+        }
+        return true;
+    }
 
     void ResetUsageTracking() noexcept {
         tracker.Reset();

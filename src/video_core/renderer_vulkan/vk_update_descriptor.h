@@ -56,19 +56,25 @@ public:
         payload_cursor = const_cast<DescriptorUpdateEntry*>(upload_start);
     }
 
-    void AddSampledImage(VkImageView image_view, VkSampler sampler) {
+    // \p layout should be the image's actual current layout when known (e.g. the AFBC rest
+    // layout, SHADER_READ_ONLY_OPTIMAL). Mali drivers validate the declared layout against the
+    // image's real one; declaring GENERAL for an image resting in a specific optimal layout can
+    // fall back to uncompressed paths or emit layout-mismatch handling.
+    void AddSampledImage(VkImageView image_view, VkSampler sampler,
+                         VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL) {
         *(payload_cursor++) = VkDescriptorImageInfo{
             .sampler = sampler,
             .imageView = image_view,
-            .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .imageLayout = layout,
         };
     }
 
-    void AddImage(VkImageView image_view) {
+    void AddImage(VkImageView image_view,
+                  VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL) {
         *(payload_cursor++) = VkDescriptorImageInfo{
             .sampler = VK_NULL_HANDLE,
             .imageView = image_view,
-            .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .imageLayout = layout,
         };
     }
 

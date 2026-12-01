@@ -98,6 +98,7 @@ VK_DEFINE_HANDLE(VmaAllocator)
     EXTENSION(EXT, SAMPLER_FILTER_MINMAX, sampler_filter_minmax)                                   \
     EXTENSION(EXT, SHADER_STENCIL_EXPORT, shader_stencil_export)                                   \
     EXTENSION(EXT, SHADER_VIEWPORT_INDEX_LAYER, shader_viewport_index_layer)                       \
+    EXTENSION(GOOGLE, DISPLAY_TIMING, display_timing)                                              \
     EXTENSION(EXT, TOOLING_INFO, tooling_info)                                                     \
     EXTENSION(EXT, VERTEX_ATTRIBUTE_DIVISOR, vertex_attribute_divisor)                             \
     EXTENSION(KHR, DRAW_INDIRECT_COUNT, draw_indirect_count)                                       \
@@ -735,6 +736,11 @@ FN_MAX_LIMIT_LIST
     /// Returns true if the device supports VK_EXT_filter_cubic
     bool IsExtFilterCubicSupported() const {
         return extensions.filter_cubic;
+    }
+
+    /// Returns true if the device supports VK_GOOGLE_display_timing (compositor scanout pacing).
+    bool IsExtDisplayTimingSupported() const {
+        return extensions.display_timing;
     }
 
     /// Returns true if the device supports VK_QCOM_filter_cubic_weights

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstring>
+#include <mutex>
 #include <utility>
 #include "common/logging.h"
 #if defined(_WIN32)
@@ -101,6 +102,97 @@ struct JITState {
 };
 
 using JITFn = bool (*)(JITState* ctx, const u32* par, const u32* par_end);
+
+// Shared RX arena: one RW-then-RX mapping holds every compiled macro, instead of one mmap per
+// macro. Bump allocation is page-aligned, so a page is only ever written while RW and is
+// protected RX exactly once; already-executable pages are never touched again (W^X).
+class MacroCodeArena {
+public:
+    static constexpr size_t kCapacity = 1 << 20; // 1 MiB; ~400 typical macros
+
+    MacroCodeArena() {
+#if defined(_WIN32)
+        base = VirtualAlloc(nullptr, kCapacity, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+#else
+        const long pg = sysconf(_SC_PAGESIZE);
+        if (pg <= 0) {
+            return;
+        }
+        base = mmap(nullptr, kCapacity, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+        if (base == MAP_FAILED) {
+            base = nullptr;
+        }
+#endif
+    }
+
+    ~MacroCodeArena() {
+        if (!base) {
+            return;
+        }
+#if defined(_WIN32)
+        VirtualFree(base, 0, MEM_RELEASE);
+#else
+        munmap(base, kCapacity);
+#endif
+    }
+
+    /// Reserves \p n bytes of executable memory. Returns a pointer that stays valid for the
+    /// process lifetime (macros are never freed individually), or nullptr when full/unavailable.
+    void* Allocate(const void* src, size_t n) {
+        if (!base || n == 0) {
+            return nullptr;
+        }
+        std::lock_guard lock{mutex};
+        const size_t start = used;
+        if (start + n > kCapacity) {
+            return nullptr; // fall back to a standalone mapping
+        }
+        u8* dst = static_cast<u8*>(base) + start;
+#if defined(_WIN32)
+        // Fresh pages are already RW (whole arena committed RW).
+        std::memcpy(dst, src, n);
+        FlushInstructionCache(GetCurrentProcess(), dst, n);
+        DWORD old;
+        if (!VirtualProtect(dst, n, PAGE_EXECUTE_READ, &old)) {
+            return nullptr;
+        }
+#else
+        const size_t pgsize = static_cast<size_t>(pg_len);
+        const uintptr_t region_start = reinterpret_cast<uintptr_t>(dst) & ~(pgsize - 1);
+        const size_t region_len =
+            ((reinterpret_cast<uintptr_t>(dst) + n + pgsize - 1) & ~(pgsize - 1)) - region_start;
+        if (mprotect(reinterpret_cast<void*>(region_start), region_len,
+                     PROT_READ | PROT_WRITE) != 0) {
+            return nullptr;
+        }
+        std::memcpy(dst, src, n);
+        __builtin___clear_cache(dst, dst + n);
+        if (mprotect(reinterpret_cast<void*>(region_start), region_len,
+                     PROT_READ | PROT_EXEC) != 0) {
+            return nullptr;
+        }
+#endif
+        // Page-align the bump pointer so the next allocation never rewrites an RX page.
+        used = (start + n + page_mask) & ~page_mask;
+        return dst;
+    }
+
+private:
+    static constexpr size_t page_mask = 4095;
+    std::mutex mutex;
+    void* base{};
+    size_t used{};
+#if defined(_WIN32)
+    static constexpr size_t pg_len{4096};
+#else
+    const long pg_len{[] { long pg = sysconf(_SC_PAGESIZE); return pg > 0 ? pg : 4096; }()};
+#endif
+};
+
+MacroCodeArena& MacroArena() {
+    static MacroCodeArena arena;
+    return arena;
+}
 
 extern "C" void MmeSendHelper(Core::System* sys, Engines::Maxwell3D* m3d, u32 mth, u32 val) {
     m3d->CallMethod(*sys, mth & 0xfff, val, true);
@@ -359,29 +451,27 @@ public:
         : mem{std::move(mem_)}, fn{fn_}, interp{code} {}
 
     ~MacroJITArm64Impl() override {
-        LOG_INFO(HW_GPU, "MME arm64: executions={}, compile_fallbacks={}, large_inputs={}, faults={}",
-                 MmeJitHits(), MmeJitMisses(), large, faults);
+        LOG_INFO(HW_GPU, "MME arm64: executions={}, compile_fallbacks={}, faults={}",
+                 MmeJitHits(), MmeJitMisses(), faults);
     }
 
     void Execute(Core::System& sys, Engines::Maxwell3D& m3d, std::span<const u32> par,
                  u32 mth) override {
-        std::array<u32, 4096> args;
         if (par.empty()) {
             ++faults;
             return;
         }
-        if (par.size() > args.size()) {
-            ++large;
-            interp.Execute(sys, m3d, par, mth);
-            return;
-        }
-        std::memcpy(args.data(), par.data(), par.size_bytes());
+        // The JIT only reads parameters (EmitFetchParameter advances a local cursor and never
+        // stores through it), so the guest parameter span is passed directly — no 4 KiB stack
+        // copy and no size cap triggering the interpreter for large parameter blocks.
         JITState st;
         st.m3d = &m3d;
         st.sys = &sys;
-        if (fn(&st, args.data(), args.data() + par.size())) {
+        if (fn(&st, par.data(), par.data() + par.size())) {
             mme_jit_hits.fetch_add(1, std::memory_order_relaxed);
         } else {
+            // The JIT may have partially executed before hitting the bounds error; replaying
+            // through the interpreter here would double-send methods. Count the fault only.
             ++faults;
         }
     }
@@ -390,7 +480,6 @@ private:
     CodeMem mem;
     JITFn fn{};
     MacroInterpreterImpl interp;
-    u64 large{};
     u64 faults{};
 };
 
@@ -463,9 +552,15 @@ static std::unique_ptr<DynamicCachedMacro> Compile(std::span<const u32> code) {
     cg.LDP(X29, X30, SP, POST_INDEXED, 64);
     cg.RET();
 
+    // Prefer the shared RX arena (one mapping for all macros, fewer iTLB/TLB splits); fall back
+    // to a standalone mapping when the arena is exhausted or unavailable.
+    const size_t code_bytes = buf.size() * sizeof(u32);
     CodeMem mem;
-    if (!mem.Alloc(buf.size() * sizeof(u32)) ||
-        !mem.ProtectAndFlush(buf.data(), buf.size() * sizeof(u32))) {
+    if (void* arena_rx = MacroArena().Allocate(buf.data(), code_bytes)) {
+        auto fn = reinterpret_cast<JITFn>(arena_rx);
+        return std::make_unique<MacroJITArm64Impl>(std::move(mem), fn, code);
+    }
+    if (!mem.Alloc(code_bytes) || !mem.ProtectAndFlush(buf.data(), code_bytes)) {
         return nullptr;
     }
     auto fn = reinterpret_cast<JITFn>(mem.rx);

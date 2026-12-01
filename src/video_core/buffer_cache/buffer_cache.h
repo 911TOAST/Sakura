@@ -1712,6 +1712,16 @@ void BufferCache<P>::MappedUploadMemory([[maybe_unused]] Buffer& buffer,
                                         [[maybe_unused]] u64 total_size_bytes,
                                         [[maybe_unused]] std::span<BufferCopy> copies) {
     if constexpr (USE_MEMORY_MAPS) {
+        // UMA fast path: when the destination buffer's memory is host-visible and idle, write
+        // the guest bytes straight into the mapped allocation. This removes the staging buffer
+        // allocation, the CPU-side staging copy, the vkCmdCopyBuffer and the transfer barrier.
+        const bool direct = buffer.TryDirectUpload(
+            copies, [&buffer, this](u8* dst, const BufferCopy& copy) {
+                device_memory.ReadBlockUnsafe(buffer.CpuAddr() + copy.dst_offset, dst, copy.size);
+            });
+        if (direct) {
+            return;
+        }
         auto upload_staging = runtime.UploadStagingBuffer(total_size_bytes);
         const std::span<u8> staging_pointer = upload_staging.mapped_span;
         for (BufferCopy& copy : copies) {

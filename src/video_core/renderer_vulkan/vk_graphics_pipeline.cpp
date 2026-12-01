@@ -660,11 +660,14 @@ void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         const u64 payload_hash{Common::CityHash64(reinterpret_cast<const char*>(descriptor_data),
                                                   descriptor_data_size)};
         const u64 gpu_tick{scheduler.GetMasterSemaphore().KnownGpuTick()};
-        std::erase_if(descriptor_set_cache, [gpu_tick](const DescriptorSetCacheEntry& entry) {
-            return gpu_tick >= entry.guard_tick;
-        });
+        // Invalidate expired entries in place; free slots are reused by the insert below.
+        for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+            if (entry.valid && gpu_tick >= entry.guard_tick) {
+                entry.valid = false;
+            }
+        }
         for (const DescriptorSetCacheEntry& entry : descriptor_set_cache) {
-            if (entry.payload_hash == payload_hash) {
+            if (entry.valid && entry.payload_hash == payload_hash) {
                 descriptor_set = entry.set;
                 update_descriptors = false;
                 break;
@@ -673,10 +676,20 @@ void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         if (update_descriptors) {
             u64 guard_tick{};
             descriptor_set = descriptor_allocator.Commit(&guard_tick);
-            if (descriptor_set_cache.size() >= MAX_DESCRIPTOR_SET_CACHE_ENTRIES) {
-                descriptor_set_cache.clear();
+            // Prefer a free slot; otherwise evict the slot under the ring cursor.
+            DescriptorSetCacheEntry* slot{};
+            for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+                if (!entry.valid) {
+                    slot = &entry;
+                    break;
+                }
             }
-            descriptor_set_cache.push_back({payload_hash, descriptor_set, guard_tick});
+            if (slot == nullptr) {
+                slot = &descriptor_set_cache[descriptor_set_cache_cursor];
+                descriptor_set_cache_cursor =
+                    (descriptor_set_cache_cursor + 1) % MAX_DESCRIPTOR_SET_CACHE_ENTRIES;
+            }
+            *slot = DescriptorSetCacheEntry{payload_hash, descriptor_set, guard_tick, true};
         }
     }
     scheduler.Record([this, descriptor_data, descriptor_set, update_descriptors, bind_pipeline,

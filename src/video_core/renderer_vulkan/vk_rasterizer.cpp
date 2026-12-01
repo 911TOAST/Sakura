@@ -1526,8 +1526,12 @@ void RasterizerVulkan::HandleTransformFeedback() {
 void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& regs) {
     auto& ast = VideoCore::asr_st;
     const auto& rsi = Settings::values.resolution_info;
+    // Short-circuit when ASR is inactive: skip the four relaxed atomic loads entirely. The jit
+    // state can only be engaged while the ASR pipeline is running (mode != 0).
+    const bool asr_active = ast.mode.load(std::memory_order_relaxed) != 0;
     const bool jw =
-        ast.jon.load(std::memory_order_relaxed) != 0 && regs.viewport_scale_offset_enabled &&
+        asr_active && ast.jon.load(std::memory_order_relaxed) != 0 &&
+        regs.viewport_scale_offset_enabled &&
         regs.depth_test_enable != 0 &&
         regs.anti_alias_samples_mode == Tegra::Texture::MsaaMode::Msaa1x1 &&
         texture_cache.IsRescaling() &&
@@ -1535,7 +1539,7 @@ void RasterizerVulkan::UpdateViewportsState(Tegra::Engines::Maxwell3D::Regs& reg
             ast.rw.load(std::memory_order_relaxed) &&
         rsi.ScaleUp(static_cast<u32>(regs.surface_clip.height)) ==
             ast.rh.load(std::memory_order_relaxed);
-    const u32 jg = ast.jg.load(std::memory_order_relaxed);
+    const u32 jg = asr_active ? ast.jg.load(std::memory_order_relaxed) : 0;
     const bool touched = state_tracker.TouchViewports();
     if (!touched && jw == jit_on && (!jw || jg == jit_g)) {
         return;

@@ -34,6 +34,13 @@ public:
 
     void MarkUsage(u64 offset, u64 size) {}
 
+    /// OpenGL has no host-mapped buffer memory to write into directly; uploads always go
+    /// through glBufferSubData or a staging map, so direct upload is never available.
+    template <typename Fill>
+    bool TryDirectUpload(std::span<const BufferCopy>, Fill&&) {
+        return false;
+    }
+
     [[nodiscard]] GLuint View(u32 offset, u32 size, VideoCore::Surface::PixelFormat format);
 
     [[nodiscard]] GLuint64EXT HostGpuAddr() const noexcept {

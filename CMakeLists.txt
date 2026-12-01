@@ -305,6 +305,33 @@ if (CXX_GCC OR CXX_CLANG)
     endif()
 endif()
 
+# Profile-Guided Optimization (PGO), two-phase. Both options apply to every target, so build the
+# full app either way. Workflow for the Android optimized flavour:
+#   1. Instrument:  gradle -PYUZU_ANDROID_ARGS=-DYUZU_PGO_GENERATE=ON assembleOptimizedRelease,
+#      run a representative gameplay session. LLVM writes raw profiles to the path given by the
+#      LLVM_PROFILE_FILE env var (set it in the launcher wrapper to app-cache/defaults.profraw).
+#   2. Use: copy the profile(s) off-device, run llvm-profdata merge -output=p.profdata *.profraw,
+#      then gradle -PYUZU_ANDROID_ARGS="-DYUZU_PGO_USE=ON;-DYUZU_PGO_PROFILE_DIR=/abs/dir"
+#      assembleOptimizedRelease. -fprofile-use improves branch layout and inlining across the hot
+#      emulation loops with zero accuracy cost.
+option(YUZU_PGO_GENERATE "Build with LLVM PGO instrumentation (-fprofile-generate)" OFF)
+set(YUZU_PGO_PROFILE_DIR "" CACHE PATH "Directory holding the merged PGO profile for -fprofile-use")
+option(YUZU_PGO_USE "Build with PGO profile data (-fprofile-use=YUZU_PGO_PROFILE_DIR)" OFF)
+if (YUZU_PGO_GENERATE AND YUZU_PGO_USE)
+    message(FATAL_ERROR "YUZU_PGO_GENERATE and YUZU_PGO_USE are mutually exclusive")
+endif()
+if (YUZU_PGO_GENERATE)
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-generate>)
+    add_link_options(-fprofile-generate)
+endif()
+if (YUZU_PGO_USE)
+    if (NOT YUZU_PGO_PROFILE_DIR)
+        message(FATAL_ERROR "YUZU_PGO_USE=ON requires YUZU_PGO_PROFILE_DIR")
+    endif()
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fprofile-use=${YUZU_PGO_PROFILE_DIR}>)
+    add_link_options(-fprofile-use=${YUZU_PGO_PROFILE_DIR})
+endif()
+
 # Configure C++ standard
 # ===========================
 

@@ -267,7 +267,21 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                  !image_view.SupportsDepthComparison())) {
                 vk_sampler = sampler.HandleWithoutDepthComparison();
             }
-            guest_descriptor_queue.AddSampledImage(vk_image_view, vk_sampler);
+            // Propagate the tracked image layout into the descriptor write. Under AFBC layout
+            // tracking colour images rest in SHADER_READ_ONLY_OPTIMAL (depth in
+            // DEPTH_STENCIL_ATTACHMENT_OPTIMAL); on the legacy path the tracked layout is
+            // GENERAL, so behaviour is unchanged. UNDEFINED is never a legal declared layout.
+            VkImageLayout sampled_layout = VK_IMAGE_LAYOUT_GENERAL;
+            if (const Image* const image = image_view.GetImage()) {
+                const VkImageLayout tracked = image->CurrentLayout();
+                // Only declare layouts that are legal for a sampled descriptor; GENERAL remains
+                // the fallback (and the legacy path's value) for every other tracked layout.
+                if (tracked == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+                    tracked == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) {
+                    sampled_layout = tracked;
+                }
+            }
+            guest_descriptor_queue.AddSampledImage(vk_image_view, vk_sampler, sampled_layout);
             const bool element_rescaled{texture_cache.IsRescaling(image_view)};
             is_rescaled |= element_rescaled;
         }

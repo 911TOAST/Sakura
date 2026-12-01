@@ -229,17 +229,21 @@ private:
     std::atomic_bool is_built{false};
     bool uses_push_descriptor{false};
 
-    /// Descriptor-set reuse cache (renderer_descriptor_cache). Render-thread only, like Configure.
+    /// Open-addressed ring cache (renderer_descriptor_cache). Render-thread only, like Configure.
     /// An entry is reusable only while its guard tick is still in flight: the allocator cannot
     /// recycle (and rewrite) the set until the GPU passes that tick, so the set still holds the
-    /// payload the entry was created with.
+    /// payload the entry was created with. Expired entries are invalidated in place and reused;
+    /// only when every slot is live does the ring cursor overwrite the oldest slot, so a burst of
+    /// new payloads no longer clears the whole cache.
     struct DescriptorSetCacheEntry {
         u64 payload_hash;
         VkDescriptorSet set;
         u64 guard_tick;
+        bool valid;
     };
-    std::vector<DescriptorSetCacheEntry> descriptor_set_cache;
-    static constexpr size_t MAX_DESCRIPTOR_SET_CACHE_ENTRIES = 32;
+    static constexpr size_t MAX_DESCRIPTOR_SET_CACHE_ENTRIES = 128;
+    std::array<DescriptorSetCacheEntry, MAX_DESCRIPTOR_SET_CACHE_ENTRIES> descriptor_set_cache{};
+    size_t descriptor_set_cache_cursor{};
 };
 
 } // namespace Vulkan

@@ -128,6 +128,14 @@ private:
 
     bool NeedsPresentModeUpdate() const;
 
+    /// VK_GOOGLE_display_timing: loads the extension's function pointers and queries the
+    /// compositor refresh duration. No-op (and returns false) when the extension is absent.
+    bool InitDisplayTiming();
+    /// Queries past presentation timings, tracks the last actual present instant and refresh
+    /// interval, and returns the nanosecond timestamp the next present should target
+    /// (last actual + one refresh). Returns 0 when pacing data is not (yet) available.
+    u64 NextDesiredPresentTime();
+
     VkSurfaceKHR_T* surface;
 
     const Device& device;
@@ -160,6 +168,15 @@ private:
 
     bool is_outdated{};
     bool is_suboptimal{};
+
+    // VK_GOOGLE_display_timing pacing state (valid when display_timing_fn != nullptr).
+    PFN_vkGetPastPresentationTimingGOOGLE past_timing_fn{};
+    PFN_vkGetRefreshCycleDurationGOOGLE refresh_cycle_fn{};
+    u64 present_id_counter{};
+    u64 last_actual_present_time{};
+    u64 refresh_duration_ns{};
+    u64 frames_since_present_time{};
+    VkPresentTimeGOOGLE pending_present_time{};
 };
 
 } // namespace Vulkan
