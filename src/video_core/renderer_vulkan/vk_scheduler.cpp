@@ -36,9 +36,16 @@ namespace {
 /// pass is dead only when the next pass attaches the same image in the same role (colour vs
 /// depth/stencil) and clears it; matching by role keeps a depth write from being elided just
 /// because the image reappears as a colour target. Bit k follows the render pass description
-/// order: colour attachments first, then depth at index NumColorBuffers().
-u16 StoreElideMask(const Framebuffer& current, const Framebuffer& next) {
+/// order: colour attachments first, then depth at index NumColorBuffers(). \p stencil_elide
+/// reports whether the depth attachment's stencil plane can be elided the same way.
+struct StoreElideResult {
+    u16 mask;
+    bool stencil_elide;
+};
+
+StoreElideResult StoreElideMask(const Framebuffer& current, const Framebuffer& next) {
     u16 mask = 0;
+    bool stencil_elide = false;
     const auto& cur_images = current.Images();
     const auto& next_images = next.Images();
     const auto& cur_ranges = current.ImageRanges();
@@ -74,7 +81,12 @@ u16 StoreElideMask(const Framebuffer& current, const Framebuffer& next) {
         cur_images[cur_colors] != VK_NULL_HANDLE && same_range(cur_colors, next_colors)) {
         mask |= static_cast<u16>(1u << cur_colors);
     }
-    return mask;
+    // The stencil plane is cleared by the same full-clear pass whenever both framebuffers carry
+    // one, so it can be elided independently of the depth plane (e.g. a depth-only write leaves
+    // the stencil store dead when the next pass re-clears both anyway).
+    stencil_elide = current.HasAspectStencilBit() && next.HasAspectStencilBit() &&
+                    cur_images[cur_colors] != VK_NULL_HANDLE && same_range(cur_colors, next_colors);
+    return {mask, stencil_elide};
 }
 } // Anonymous namespace
 
@@ -288,6 +300,7 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, bool general_l
     state.framebuffer_ptr = framebuffer;
     state.general_layout = general_layout;
     state.feedback_layout = feedback_layout;
+    pass_written_mask = 0;
     current_pass_slot = AcquirePassSlot(renderpass);
     ++render_pass_serial;
     stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
@@ -353,6 +366,7 @@ bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
     state.framebuffer_ptr = framebuffer;
     state.general_layout = false;
     state.feedback_layout = false;
+    pass_written_mask = 0;
     current_pass_slot = AcquirePassSlot(renderpass);
     ++render_pass_serial;
     stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
@@ -391,6 +405,14 @@ void Scheduler::RequestOutsideRenderPassOperationContext(TileFlowBreak reason) {
 }
 
 bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
+    // Store-preservation bookkeeping runs on EVERY call, including the same-pipeline early
+    // return below: pass_written_mask is reset at pass begin, and a pipeline that stays bound
+    // across a pass boundary must still count as writing in the new pass. ORing the same bits
+    // repeatedly is idempotent. Every draw reaches this, so the mask is complete.
+    if (pipeline) {
+        pass_written_mask |= pipeline->AttachmentWriteMask();
+    }
+
     if (state.graphics_pipeline == pipeline) {
         if (pipeline && pipeline->UsesExtendedDynamicState() &&
             state.needs_state_enable_refresh) {
@@ -690,11 +712,17 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
         }
         ++render_pass_serial;
 
-        // The pass's next use is now known. When the next pass clears a target this pass wrote,
-        // that target's writeback is dead: the clear discards it without reading. Choose the
-        // DONT_CARE-store variant for exactly those attachments. Anything else (read, present,
-        // load, or an unknown next use) keeps the storing variant the slot already holds.
-        if (current_pass_slot && next_is_clear && next_framebuffer && state.framebuffer_ptr &&
+        // The pass's next use is now known. Two lossless store-op decisions are possible:
+        //  1. Elision (DONT_CARE): the next pass re-clears an attachment this pass wrote, so the
+        //     writeback is dead — the clear discards it without reading.
+        //  2. Preservation (STORE_OP_NONE, VK_EXT_load_store_op_none): this pass never wrote the
+        //     attachment, so its memory contents are already correct — NONE keeps them with zero
+        //     tile writeback, where DONT_CARE would be illegal (a later pass may read them) and
+        //     STORE would write back bytes nobody changed.
+        // Anything else (written and read later, or an unknown next use) keeps the storing
+        // variant the slot already holds. Preservation only applies to load-variant passes: a
+        // define-at-begin pass must store its clear values.
+        if (current_pass_slot && state.framebuffer_ptr &&
             Settings::values.renderer_store_elision.GetValue()) {
             // The elide variant re-derives load ops from state.renderpass_is_clear: a full clear
             // or a plain load pass keep their load semantics, but a partial clear-aspect pass
@@ -703,16 +731,60 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
                 !state.renderpass_is_clear ||
                 state.renderpass == state.framebuffer_ptr->ClearRenderPass(state.general_layout) ||
                 state.renderpass == state.framebuffer_ptr->FeedbackClearRenderPass();
-            const u16 mask = safe_open_pass
-                                 ? StoreElideMask(*state.framebuffer_ptr, *next_framebuffer)
-                                 : u16{0};
-            if (mask != 0) {
-                current_pass_slot->pass.store(
-                    state.framebuffer_ptr->RenderPassStoreElide(mask, state.general_layout,
-                                                                state.feedback_layout,
-                                                                state.renderpass_is_clear),
-                    std::memory_order_release);
-                stats.AddStoreElide(static_cast<u32>(std::popcount(mask)));
+            if (safe_open_pass) {
+                u16 elide_mask = 0;
+                bool stencil_elide = false;
+                if (next_is_clear && next_framebuffer) {
+                    const StoreElideResult elision =
+                        StoreElideMask(*state.framebuffer_ptr, *next_framebuffer);
+                    elide_mask = elision.mask;
+                    stencil_elide = elision.stencil_elide;
+                }
+                u16 none_mask = 0;
+                bool stencil_none = false;
+                // DISABLED (experimental store preservation, VK_EXT_load_store_op_none):
+                // pass_written_mask is a record-time heuristic and misses writes that happen
+                // through dynamic state paths (dynamic depth/stencil write masks, dynamic
+                // colour write masks, vkCmdClearAttachments outside the wired clear sites).
+                // A false negative drops a store that was needed and the next pass reads
+                // stale/garbage contents — observed as per-frame flicker on Mali. Keep the
+                // proven next-is-clear elision only until the mask is exact.
+                constexpr bool kStorePreservationEnabled = false;
+                if (kStorePreservationEnabled && !state.renderpass_is_clear &&
+                    device.IsExtLoadStoreOpNoneSupported()) {
+                    // Written-tracking mask: bits 0..7 colour attachments, 8 depth, 9 stencil
+                    // (GraphicsPipeline::AttachmentWriteMask + explicit clears).
+                    const Framebuffer& fb = *state.framebuffer_ptr;
+                    const u32 num_colors = fb.NumColorBuffers();
+                    const u16 written = pass_written_mask;
+                    for (u32 k = 0; k < num_colors; ++k) {
+                        const bool elided = (elide_mask >> k) & 1;
+                        const bool wrote = (written >> k) & 1;
+                        if (!elided && !wrote && fb.HasAspectColorBit(k)) {
+                            none_mask |= static_cast<u16>(1u << k);
+                        }
+                    }
+                    const u32 depth_bit = num_colors;
+                    const bool depth_elided = (elide_mask >> depth_bit) & 1;
+                    if (fb.HasAspectDepthBit() && !depth_elided && (written & (1u << 8)) == 0) {
+                        none_mask |= static_cast<u16>(1u << depth_bit);
+                    }
+                    if (fb.HasAspectStencilBit() && !stencil_elide && (written & (1u << 9)) == 0) {
+                        stencil_none = true;
+                    }
+                }
+                if (elide_mask != 0 || stencil_elide || none_mask != 0 || stencil_none) {
+                    current_pass_slot->pass.store(
+                        state.framebuffer_ptr->RenderPassStoreOps(
+                            elide_mask, stencil_elide, none_mask, stencil_none,
+                            state.general_layout, state.feedback_layout,
+                            state.renderpass_is_clear),
+                        std::memory_order_release);
+                    if (elide_mask != 0 || stencil_elide) {
+                        stats.AddStoreElide(static_cast<u32>(
+                            std::popcount(elide_mask) + (stencil_elide ? 1u : 0u)));
+                    }
+                }
             }
         }
 

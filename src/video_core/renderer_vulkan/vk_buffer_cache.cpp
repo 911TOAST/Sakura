@@ -795,17 +795,22 @@ vk::Buffer BufferCacheRuntime::CreateNullBuffer() {
         ret.SetObjectNameEXT("Null buffer");
     }
 
-    scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BufferCopy);
-    scheduler.Record([buffer = *ret](vk::CommandBuffer cmdbuf) {
+    // The buffer was just created: nothing in this submission references it yet, so the zero
+    // fill is recorded onto upload_cmdbuf (submitted ahead of cmdbuf) instead of closing the
+    // open render pass (TileFlowBreak::BufferCopy tile flush for a 4-byte fill).
+    scheduler.RecordUploadCommand([buffer = *ret](vk::CommandBuffer upload_cmdbuf) {
         static constexpr VkMemoryBarrier WRITE_BARRIER{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
             .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
             .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT,
         };
-        cmdbuf.FillBuffer(buffer, 0, VK_WHOLE_SIZE, 0);
-        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
-                               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, WRITE_BARRIER);
+        upload_cmdbuf.FillBuffer(buffer, 0, VK_WHOLE_SIZE, 0);
+        // Consumers of the null buffer are vertex/index/indirect/transform-feedback reads:
+        // every graphics/compute/transfer stage covers them without stalling the whole pipe.
+        upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                      vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, 0,
+                                      WRITE_BARRIER);
     });
 
     return ret;

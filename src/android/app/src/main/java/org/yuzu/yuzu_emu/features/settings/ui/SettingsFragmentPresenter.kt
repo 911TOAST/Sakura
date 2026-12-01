@@ -396,6 +396,7 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.RENDERER_RELAXED_PRECISION.key)
             add(BooleanSetting.RENDERER_BCN_TO_ASTC.key)
             add(BooleanSetting.RENDERER_AFBC_LAYOUTS.key)
+            add(BooleanSetting.RENDERER_LDR_32BPP_PRESENT.key)
             add(SettingsItem.GPU_UNSWIZZLE_COMBINED)
 
             add(HeaderSetting(R.string.extensions))

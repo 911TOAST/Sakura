@@ -533,13 +533,6 @@ Id EmitImageSampleExplicitLod(EmitContext& ctx, IR::Inst* inst, const IR::Value&
 // TEMPORARY DEBUG (black models on Mali): manual depth-compare. The runtime pushes a
 // compare-disable sampler (pipeline_helper.h), so raw depth lands in the sampled channels and
 // we perform the guest compare in-shader. shadow_compare_manual_flip selects the direction.
-Id ManualDrefCompare(EmitContext& ctx, Id depth, Id dref) {
-    const Id cond{ctx.profile.shadow_compare_manual_flip
-                      ? ctx.OpFOrdGreaterThanEqual(ctx.U1, depth, dref)
-                      : ctx.OpFOrdLessThanEqual(ctx.U1, depth, dref)};
-    return ctx.OpSelect(ctx.F32[1], cond, ctx.Const(1.0f), ctx.Const(0.0f));
-}
-
 Id ManualDrefCompareVec4(EmitContext& ctx, Id depth4, Id dref) {
     const Id bvec4{ctx.TypeVector(ctx.U1, 4)};
     const Id dref4{ctx.OpCompositeConstruct(ctx.F32[4], dref, dref, dref, dref)};
@@ -553,6 +546,46 @@ Id ManualDrefCompareVec4(EmitContext& ctx, Id depth4, Id dref) {
     return ctx.OpSelect(ctx.F32[4], mask, ones, zeros);
 }
 
+// 4-tap gather PCF for the manual shadow-compare workaround. The single-tap ExplicitLod sample +
+// hard compare threw away both the PCF filtering (blocky shadow edges, acne) and any compare-op
+// knowledge; this gathers the bilinear 2x2 depth footprint, compares each tap in-shader and
+// blends with the hardware-style bilinear weights, approximating the PCF the compare-disabled
+// sampler no longer provides. shadow_compare_manual_flip still picks the compare direction
+// (standard-Z vs reverse-Z titles).
+Id ManualDrefComparePcf(EmitContext& ctx, IR::Inst* inst, IR::TextureInstInfo info,
+                        const IR::Value& index, Id coords, Id dref) {
+    const Id image{TextureImage(ctx, info, index)};
+    const Id size{ctx.OpImageQuerySizeLod(ctx.U32[2], image, ctx.u32_zero_value)};
+    const Id size_f{ctx.OpConvertUToF(ctx.F32[2], size)};
+    // Bilinear footprint between texels: t = uv * size - 0.5, base = floor(t), weights = fract(t).
+    const Id half2{ctx.OpCompositeConstruct(ctx.F32[2], ctx.Const(0.5f), ctx.Const(0.5f))};
+    const Id texel_uv{ctx.OpFSub(ctx.F32[2], ctx.OpFMul(ctx.F32[2], coords, size_f), half2)};
+    const Id frac{ctx.OpFract(ctx.F32[2], texel_uv)};
+    const Id fx{ctx.OpCompositeExtract(ctx.F32[1], frac, 0U)};
+    const Id fy{ctx.OpCompositeExtract(ctx.F32[1], frac, 1U)};
+    const Id one{ctx.Const(1.0f)};
+    const Id one_fx{ctx.OpFSub(ctx.F32[1], one, fx)};
+    const Id one_fy{ctx.OpFSub(ctx.F32[1], one, fy)};
+    // Gather returns the footprint in component order (0,1) (1,1) (0,0) (1,0) texel offsets.
+    const Id depth4{Emit(&EmitContext::OpImageSparseGather, &EmitContext::OpImageGather, ctx, inst,
+                         ctx.F32[4], Texture(ctx, info, index), coords, ctx.Const(0U),
+                         spv::ImageOperandsMask{}, std::span<const Id>{})};
+    const Id cmp{ManualDrefCompareVec4(ctx, depth4, dref)};
+    const Id c0{ctx.OpCompositeExtract(ctx.F32[1], cmp, 0U)}; // (0,1)
+    const Id c1{ctx.OpCompositeExtract(ctx.F32[1], cmp, 1U)}; // (1,1)
+    const Id c2{ctx.OpCompositeExtract(ctx.F32[1], cmp, 2U)}; // (0,0)
+    const Id c3{ctx.OpCompositeExtract(ctx.F32[1], cmp, 3U)}; // (1,0)
+    const Id w0{ctx.OpFMul(ctx.F32[1], one_fx, fy)};
+    const Id w1{ctx.OpFMul(ctx.F32[1], fx, fy)};
+    const Id w2{ctx.OpFMul(ctx.F32[1], one_fx, one_fy)};
+    const Id w3{ctx.OpFMul(ctx.F32[1], fx, one_fy)};
+    const Id sum01{ctx.OpFAdd(ctx.F32[1], ctx.OpFMul(ctx.F32[1], w0, c0),
+                              ctx.OpFMul(ctx.F32[1], w1, c1))};
+    const Id sum23{ctx.OpFAdd(ctx.F32[1], ctx.OpFMul(ctx.F32[1], w2, c2),
+                              ctx.OpFMul(ctx.F32[1], w3, c3))};
+    return ctx.OpFAdd(ctx.F32[1], sum01, sum23);
+}
+
 Id EmitImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst* inst, const IR::Value& index,
                                   Id coords, Id dref, Id bias_lc, const IR::Value& offset) {
     const auto info{inst->Flags<IR::TextureInstInfo>()};
@@ -561,13 +594,9 @@ Id EmitImageSampleDrefImplicitLod(EmitContext& ctx, IR::Inst* inst, const IR::Va
             // Constant 1.0 un-blacks the models on Mali drivers where raw depth sampling returns 0.0.
             return ctx.Const(1.0f);
         }
-        // Mali workaround: hardware depth-compare misbehaves on this driver, so fetch raw depth
-        // (the bound sampler has compare disabled) and compare in-shader at LOD 0.
-        const ImageOperands operands(ctx, false, true, false, ctx.Const(0.0f), offset);
-        const Id color{Emit(&EmitContext::OpImageSparseSampleExplicitLod,
-                            &EmitContext::OpImageSampleExplicitLod, ctx, inst, ctx.F32[4],
-                            Texture(ctx, info, index), coords, operands.Mask(), operands.Span())};
-        return ManualDrefCompare(ctx, ctx.OpCompositeExtract(ctx.F32[1], color, 0U), dref);
+        // Mali workaround: hardware depth-compare misbehaves on this driver, so gather raw depth
+        // (the bound sampler has compare disabled) and run the 4-tap PCF compare in-shader.
+        return ManualDrefComparePcf(ctx, inst, info, index, coords, dref);
     }
     if (ctx.stage == Stage::Fragment && !ctx.profile.force_implicit_lod_explicit) {
         const ImageOperands operands(ctx, info.has_bias != 0, false, info.has_lod_clamp != 0,
@@ -596,11 +625,7 @@ Id EmitImageSampleDrefExplicitLod(EmitContext& ctx, IR::Inst* inst, const IR::Va
             return ctx.Const(1.0f);
         }
         // Same workaround as the implicit-lod variant; NieR machines use these paths.
-        const ImageOperands operands(ctx, false, true, false, lod, offset);
-        const Id color{Emit(&EmitContext::OpImageSparseSampleExplicitLod,
-                            &EmitContext::OpImageSampleExplicitLod, ctx, inst, ctx.F32[4],
-                            Texture(ctx, info, index), coords, operands.Mask(), operands.Span())};
-        return ManualDrefCompare(ctx, ctx.OpCompositeExtract(ctx.F32[1], color, 0U), dref);
+        return ManualDrefComparePcf(ctx, inst, info, index, coords, dref);
     }
     const ImageOperands operands(ctx, false, true, false, lod, offset);
     return Emit(&EmitContext::OpImageSparseSampleDrefExplicitLod,

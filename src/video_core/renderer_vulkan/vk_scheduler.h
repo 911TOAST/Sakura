@@ -138,6 +138,15 @@ public:
         pass_used_transform_feedback = true;
     }
 
+    /// Marks attachment bits of the open pass as written by something the scheduler cannot see
+    /// through pipeline state — explicit vkCmdClearAttachments and the blit-based clear helpers.
+    /// Bit layout matches GraphicsPipeline::AttachmentWriteMask: bits 0..7 colour attachments,
+    /// bit 8 depth, bit 9 stencil. Used by the STORE_OP_NONE store-preservation decision in
+    /// EndRenderPass; a missed mark would drop a real write, so clear sites must call this.
+    void NotifyPassAttachmentWrites(u16 mask) noexcept {
+        pass_written_mask |= mask;
+    }
+
     /// Update the pipeline to the current execution context.
     bool UpdateGraphicsPipeline(GraphicsPipeline* pipeline);
 
@@ -160,8 +169,11 @@ public:
     /// Invalidates current command buffer state except for render passes
     void InvalidateState();
 
-    /// Assigns the query cache.
-    void SetQueryCache(VideoCommon::QueryCacheBase<QueryCacheParams>& query_cache_) {
+    /// Assigns the query cache. A template so referencing this declaration does not force
+    /// instantiation of QueryCacheBase while QueryCacheParams is still incomplete (the Vulkan
+    /// params are defined after this header in vk_query_cache.h's include chain).
+    template <typename T>
+    void SetQueryCache(VideoCommon::QueryCacheBase<T>& query_cache_) {
         query_cache = &query_cache_;
     }
 
@@ -206,6 +218,28 @@ public:
                 RegisterUploadBuffer(destination, upload_cmdbuf);
                 command(cmdbuf, upload_cmdbuf);
             });
+    }
+
+    /// Records a command into the upload command buffer: it executes after every command of the
+    /// previous submission and before EVERY command of the current submission's main command
+    /// buffer (submission order is an execution dependency). Only safe for resources that have
+    /// not been touched earlier in the current submission — a freshly created image or buffer.
+    /// The win: the command lands outside the main stream's render-pass state, so recording it
+    /// never closes an open render pass (no tile store/load round trip on Mali).
+    template <typename T>
+        requires std::is_invocable_v<T, vk::CommandBuffer>
+    void RecordUploadCommand(T&& command) {
+        FlushDrawBurst();
+        auto wrapped = [this, command = std::forward<T>(command)](vk::CommandBuffer,
+                                                                  vk::CommandBuffer upload_cmdbuf) {
+            upload_cmdbuf_used = true;
+            command(upload_cmdbuf);
+        };
+        if (chunk->Record(wrapped)) {
+            return;
+        }
+        DispatchWork();
+        (void)chunk->Record(wrapped);
     }
 
     template <typename T>
@@ -276,6 +310,11 @@ public:
 
     /// True when transform feedback was recorded inside the currently open render pass.
     bool pass_used_transform_feedback = false;
+
+    /// Attachments the open pass may have written (see NotifyPassAttachmentWrites for the bit
+    /// layout). Reset when a pass begins; ORed in on every graphics pipeline bind and by clear
+    /// sites. Consulted by EndRenderPass for the STORE_OP_NONE preservation decision.
+    u16 pass_written_mask = 0;
 
 private:
     class Command {

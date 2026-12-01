@@ -20,9 +20,9 @@
 namespace Vulkan {
 
 // Grow descriptor pages in larger chunks to avoid frequent vkCreateDescriptorPool + linear
-// rescans and reduce per-set allocation overhead. (The ResourcePool ticks[] scan is
-// hint-amortized; a circular (pool_index, tick) FIFO for strict O(1) commit is further work.)
-// Pools are created with device.GetSetsPerPool() (>=64) sets each; page size divides it.
+// rescans and reduce per-set allocation overhead. (The ResourcePool wait-queue makes
+// CommitResource O(1).) Pools are created with device.GetSetsPerPool() (>=64) sets each; page
+// size divides it.
 constexpr size_t SETS_GROW_RATE = 64;
 constexpr s32 SCORE_THRESHOLD = 3;
 
@@ -100,10 +100,13 @@ VkDescriptorSet DescriptorAllocator::Commit() {
     return sets[index / SETS_GROW_RATE][index % SETS_GROW_RATE];
 }
 
-VkDescriptorSet DescriptorAllocator::Commit(u64* out_guard_tick) {
+VkDescriptorSet DescriptorAllocator::Commit(u64* out_guard_tick, size_t* out_slot_index) {
     const size_t index = CommitResource();
     if (out_guard_tick != nullptr) {
         *out_guard_tick = ResourceTick(index);
+    }
+    if (out_slot_index != nullptr) {
+        *out_slot_index = index;
     }
     return sets[index / SETS_GROW_RATE][index % SETS_GROW_RATE];
 }

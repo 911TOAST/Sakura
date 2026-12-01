@@ -680,7 +680,9 @@
     <string name="renderer_bcn_to_astc">Compress BCn textures to ASTC (experimental)</string>
     <string name="renderer_bcn_to_astc_description">Recompresses BCn colour textures to native ASTC at load time instead of expanding them to uncompressed RGBA8. Mali samples ASTC natively, so textures use roughly a quarter of the memory and fetch bandwidth, like a native game. Only takes effect on devices that sample ASTC; encoding adds load time. Turn it off if textures look wrong or loading gets slower.</string>
     <string name="renderer_afbc_layouts">AFBC-native image layouts (experimental)</string>
-    <string name="renderer_afbc_layouts_description">Keeps render targets and textures in Mali AFBC-friendly layouts instead of GENERAL, so the GPU applies lossless AFBC compression to framebuffer traffic and saves bandwidth like a native game. Mali only. Experimental: a missed layout transition can corrupt a frame, so turn it off if anything renders wrong.</string>
+    <string name="renderer_afbc_layouts_description">Keeps render targets and textures in Mali AFBC-friendly layouts instead of GENERAL, so the GPU applies lossless AFBC compression to framebuffer traffic and saves bandwidth like a native game. Pure sampled textures keep these layouts even without driver extension support; render targets need it. Mali only. Experimental: a missed layout transition can corrupt a frame, so turn it off if anything renders wrong.</string>
+    <string name="renderer_ldr_32bpp_present">32-bit post-processing buffers</string>
+    <string name="renderer_ldr_32bpp_present_description">Keeps the full-screen intermediate buffers of the upscaling and anti-aliasing filters (FSR, FXAA, SMAA, SGSR) in 32-bit RGBA8 instead of 64-bit float16, halving their memory bandwidth on a tile-based GPU. Visually lossless for the Switch\'s 8-bit framebuffers; turn it off if a game shows banding after sharpening or anti-aliasing.</string>
     <string name="renderer_optimal_attachments">Optimal render pass attachments (experimental)</string>
     <string name="renderer_optimal_attachments_description">Draws with the render targets in COLOR_ATTACHMENT_OPTIMAL and DEPTH_STENCIL_ATTACHMENT_OPTIMAL instead of GENERAL, while leaving the images at rest in GENERAL so the texture cache is unaffected. Draws that sample the render target they write to are detected and still use GENERAL. Turn this off if a game or driver shows missing rendering, wrong colors or validation errors; every draw then uses GENERAL as before.</string>
     <string name="renderer_feedback_loop_layout">Feedback-loop optimal layout (experimental)</string>
@@ -2297,5 +2299,6 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="freeze_stop_game">Stop game</string>
     <string name="freeze_dialog_message">The game stopped responding. The log below shows what the emulator was doing when it froze.</string>
     <string name="freeze_log_copied">Log copied</string>
+    <string name="create_shortcut">Create shortcut</string>
 
 </resources>

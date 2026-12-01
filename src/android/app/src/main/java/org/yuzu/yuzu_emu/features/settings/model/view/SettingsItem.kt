@@ -856,6 +856,13 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
+                    BooleanSetting.RENDERER_LDR_32BPP_PRESENT,
+                    titleId = R.string.renderer_ldr_32bpp_present,
+                    descriptionId = R.string.renderer_ldr_32bpp_present_description
+                )
+            )
+            put(
+                SwitchSetting(
                     BooleanSetting.RENDERER_OPTIMAL_ATTACHMENTS,
                     titleId = R.string.renderer_optimal_attachments,
                     descriptionId = R.string.renderer_optimal_attachments_description

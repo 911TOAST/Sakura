@@ -54,6 +54,7 @@ enum class BooleanSetting(override val key: String) : AbstractBooleanSetting {
     RENDERER_UINT_TEXEL_BUFFERS("renderer_uint_texel_buffers"),
     RENDERER_BCN_TO_ASTC("renderer_bcn_to_astc"),
     RENDERER_AFBC_LAYOUTS("renderer_afbc_layouts"),
+    RENDERER_LDR_32BPP_PRESENT("renderer_ldr_32bpp_present"),
     RENDERER_OPTIMAL_ATTACHMENTS("renderer_optimal_attachments"),
     RENDERER_FEEDBACK_LOOP_LAYOUT("renderer_feedback_loop_layout"),
     RENDERER_NARROW_PASS_BARRIERS("renderer_narrow_pass_barriers"),

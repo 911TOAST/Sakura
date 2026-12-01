@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <deque>
+#include <utility>
 #include <vector>
 
 #include "common/common_types.h"
@@ -34,6 +36,11 @@ protected:
     /// Tick guarding the given resource: it becomes recyclable once the GPU passes it.
     [[nodiscard]] u64 ResourceTick(size_t index) const noexcept { return ticks[index]; }
 
+    /// Push the guard tick of an already-committed resource forward to the current submission.
+    /// Used when a resource is re-bound by a later draw (descriptor-set reuse cache): without the
+    /// refresh a subsequent CommitResource could recycle it while the newer draw is in flight.
+    void RefreshTick(size_t index) noexcept;
+
     /// Called when a chunk of resources have to be allocated.
     virtual void Allocate(size_t begin, size_t end) = 0;
 
@@ -45,9 +52,15 @@ private:
     void Grow();
 
     MasterSemaphore* master_semaphore{};
-    size_t grow_step = 0;     ///< Number of new resources created after an overflow
-    size_t hint_iterator = 0; ///< Hint to where the next free resources is likely to be found
-    std::vector<u64> ticks;   ///< Ticks for each resource
+    size_t grow_step = 0;   ///< Number of new resources created after an overflow
+    std::vector<u64> ticks; ///< Ticks for each resource
+    /// FIFO of in-flight resources in commit order. Commits stamp the non-decreasing
+    /// CurrentTick, so the front always carries the oldest guard tick and CommitResource pops
+    /// it in O(1). ticks[] is the authority: RefreshTick re-arms an entry's guard without
+    /// touching the queue, in which case CommitResource scans past the re-armed front (rare).
+    /// Every allocated resource is in the queue exactly once: freshly grown pages enter it on
+    /// their first commit and reused entries are re-stamped and pushed back.
+    std::deque<std::pair<u64, size_t>> wait_queue;
 };
 
 } // namespace Vulkan

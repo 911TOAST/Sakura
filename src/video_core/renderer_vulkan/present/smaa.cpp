@@ -17,6 +17,8 @@
 #include "video_core/smaa_search_tex.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 
+#include "common/settings.h"
+
 #include "video_core/host_shaders/smaa_blending_weight_calculation_frag_spv.h"
 #include "video_core/host_shaders/smaa_blending_weight_calculation_vert_spv.h"
 #include "video_core/host_shaders/smaa_edge_detection_frag_spv.h"
@@ -25,6 +27,16 @@
 #include "video_core/host_shaders/smaa_neighborhood_blending_vert_spv.h"
 
 namespace Vulkan {
+
+namespace {
+// 32bpp LDR intermediates halve the per-pass DRAM/tile bandwidth on a tiler. The Switch
+// presents 8-bit framebuffers and every one of these filters is 8-bit-native; the setting
+// restores the 16-bit float intermediates if a title shows AA/sharpening banding.
+VkFormat ColorFormat() {
+    return Settings::values.renderer_ldr_32bpp_present.GetValue() ? VK_FORMAT_R8G8B8A8_UNORM
+                                                                  : VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+} // namespace
 
 SMAA::SMAA(const Device& device, MemoryAllocator& allocator, size_t image_count, VkExtent2D extent)
     : m_allocator(allocator)
@@ -60,26 +72,26 @@ void SMAA::CreateImages(const Device& device) {
         Images& images = m_dynamic_images.emplace_back();
 
         images.images[Blend] =
-            CreateWrappedImage(m_allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
+            CreateWrappedImage(m_allocator, m_extent, ColorFormat());
         images.images[Edges] = CreateWrappedImage(m_allocator, m_extent, VK_FORMAT_R16G16_SFLOAT);
         images.images[Output] =
-            CreateWrappedImage(m_allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
+            CreateWrappedImage(m_allocator, m_extent, ColorFormat());
 
         images.image_views[Blend] =
-            CreateWrappedImageView(device, images.images[Blend], VK_FORMAT_R16G16B16A16_SFLOAT);
+            CreateWrappedImageView(device, images.images[Blend], ColorFormat());
         images.image_views[Edges] =
             CreateWrappedImageView(device, images.images[Edges], VK_FORMAT_R16G16_SFLOAT);
         images.image_views[Output] =
-            CreateWrappedImageView(device, images.images[Output], VK_FORMAT_R16G16B16A16_SFLOAT);
+            CreateWrappedImageView(device, images.images[Output], ColorFormat());
     }
 }
 
 void SMAA::CreateRenderPasses(const Device& device) {
     m_renderpasses[EdgeDetection] = CreateWrappedRenderPass(device, VK_FORMAT_R16G16_SFLOAT);
     m_renderpasses[BlendingWeightCalculation] =
-        CreateWrappedRenderPass(device, VK_FORMAT_R16G16B16A16_SFLOAT);
+        CreateWrappedRenderPass(device, ColorFormat());
     m_renderpasses[NeighborhoodBlending] =
-        CreateWrappedRenderPass(device, VK_FORMAT_R16G16B16A16_SFLOAT);
+        CreateWrappedRenderPass(device, ColorFormat());
 
     for (auto& images : m_dynamic_images) {
         images.framebuffers[EdgeDetection] = CreateWrappedFramebuffer(

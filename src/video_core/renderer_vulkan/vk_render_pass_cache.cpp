@@ -44,11 +44,26 @@ using VideoCore::Surface::SurfaceType;
             }
         }
 
+        // Store op for one attachment aspect. DONT_CARE elides the writeback entirely (only valid
+        // when the next use discards the attachment); NONE (VK_EXT_load_store_op_none) preserves
+        // memory contents with zero tile writeback (only valid when this pass never wrote the
+        // aspect and the loadOp is LOAD); anything else is a full STORE.
+        constexpr VkAttachmentStoreOp ResolveStoreOp(bool elide, bool preserve_none) {
+            if (elide) {
+                return VK_ATTACHMENT_STORE_OP_DONT_CARE;
+            }
+            if (preserve_none) {
+                return VK_ATTACHMENT_STORE_OP_NONE_EXT;
+            }
+            return VK_ATTACHMENT_STORE_OP_STORE;
+        }
+
         VkAttachmentDescription AttachmentDescription(const Device& device, PixelFormat format,
                                                       VkSampleCountFlagBits samples,
                                                       bool clear_color, bool clear_depth,
                                                       bool clear_stencil, bool elide_store,
-                                                      bool afbc) {
+                                                      bool afbc, bool stencil_elide,
+                                                      bool preserve_none, bool stencil_none) {
             using MaxwellToVK::SurfaceFormat;
 
             const SurfaceType surface_type = GetSurfaceType(format);
@@ -63,20 +78,24 @@ using VideoCore::Surface::SurfaceType;
                 afbc ? (is_depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
                                  : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
                      : VK_IMAGE_LAYOUT_GENERAL;
+            // STORE_OP_NONE is only sound behind a LOAD loadOp: a begin-time CLEAR lives in the
+            // tile, and with NONE it would never reach memory. Elision (DONT_CARE) is sound
+            // behind either; the next use discards the content either way.
+            const bool can_preserve = !clear;
 
             return {
                 .flags = {},
                 .format = SurfaceFormat(device, FormatType::Optimal, true, format).format,
                 .samples = samples,
                 .loadOp = clear ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD,
-                .storeOp = elide_store ? VK_ATTACHMENT_STORE_OP_DONT_CARE
-                                       : VK_ATTACHMENT_STORE_OP_STORE,
+                .storeOp = ResolveStoreOp(elide_store, can_preserve && preserve_none),
                 .stencilLoadOp = !has_stencil ? VK_ATTACHMENT_LOAD_OP_DONT_CARE
                                               : (clear_stencil ? VK_ATTACHMENT_LOAD_OP_CLEAR
                                                                : VK_ATTACHMENT_LOAD_OP_LOAD),
-                .stencilStoreOp = has_stencil ? (elide_store ? VK_ATTACHMENT_STORE_OP_DONT_CARE
-                                                             : VK_ATTACHMENT_STORE_OP_STORE)
-                                                  : VK_ATTACHMENT_STORE_OP_DONT_CARE,
+                .stencilStoreOp = !has_stencil
+                                      ? VK_ATTACHMENT_STORE_OP_DONT_CARE
+                                      : ResolveStoreOp(stencil_elide,
+                                                       clear_stencil ? false : stencil_none),
                 .initialLayout = rest_layout,
                 .finalLayout = rest_layout,
             };
@@ -118,11 +137,14 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
         };
         if (is_valid) {
             const bool elide_store = (key.store_elide_mask >> num_colors) & 1;
+            const bool preserve_none = (key.store_none_mask >> num_colors) & 1;
             const bool clear_this_color = (key.color_clear_mask >> num_colors) & 1;
             descriptions.push_back(AttachmentDescription(*device, format, key.samples,
                                                          clear_this_color, key.depth_clear,
                                                          key.stencil_clear, elide_store,
-                                                         key.afbc_layout));
+                                                         key.afbc_layout, key.stencil_elide,
+                                                         preserve_none,
+                                                         key.stencil_store_none));
             num_attachments = static_cast<u32>(index + 1);
             ++num_colors;
         }
@@ -138,7 +160,9 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
                                                      key.color_clear_mask != 0, key.depth_clear,
                                                      key.stencil_clear,
                                                      (key.store_elide_mask >> num_colors) & 1,
-                                                     key.afbc_layout));
+                                                     key.afbc_layout, key.stencil_elide,
+                                                     (key.store_none_mask >> num_colors) & 1,
+                                                     key.stencil_store_none));
     }
     const VkSubpassDescription subpass{
         .flags = 0,
@@ -169,6 +193,11 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
     // consume (exit dst) attachments. Access masks stay unchanged so cache coherency is preserved.
     // The setting is constant for the session, so every variant shares the same dependency list and
     // render pass compatibility holds; toggle it before launch, not mid-game.
+    // The exit scope must still include the vertex/tessellation/geometry shader stages: this
+    // dependency is the only thing publishing attachment writes after the pass (the explicit
+    // GENERAL -> GENERAL barrier was removed from Scheduler::EndRenderPass), and a vertex or
+    // geometry shader sampling a previously rendered texture (heightmap, displacement, skinning)
+    // would otherwise read unsynchronized data.
     const bool narrow_barriers = Settings::values.renderer_narrow_pass_barriers.GetValue();
     const VkPipelineStageFlags entry_src_stage =
         narrow_barriers ? (VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
@@ -177,12 +206,12 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
                            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT)
                         : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    // VERTEX_SHADER / DRAW_INDIRECT are intentionally NOT in the exit scope: a render-pass exit
-    // must not serialize pass N+1's vertex/geometry work behind pass N's fragment shading (Mali
-    // pipeline bubble). Pass N only publishes attachment writes; any consumer reading an attachment
-    // in a later pass's vertex shader needs an explicit image barrier, which is emitted separately.
     const VkPipelineStageFlags exit_dst_stage =
-        narrow_barriers ? (VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+        narrow_barriers ? (VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                           VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT |
+                           VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT |
+                           VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT |
+                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
                            VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
                            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
                            VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT)
@@ -213,7 +242,11 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
                          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT |
                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
-        .dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT,
+        // No BY_REGION here: the external scopes span COMPUTE_SHADER_BIT / TRANSFER_BIT, which
+        // are not framebuffer-space stages, and BY_REGION would make that synchronization
+        // per-region (a spec violation the validation layers flag). Only the self-dependency,
+        // which is genuinely framebuffer-space on both sides, keeps it.
+        .dependencyFlags = 0,
     });
     dependencies.push_back(VkSubpassDependency{
         .srcSubpass = 0,
@@ -229,7 +262,8 @@ VkRenderPass RenderPassCache::Get(const RenderPassKey& key) {
         .srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
                          VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
         .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-        .dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT,
+        // See the entry dependency above: external scopes must stay whole-pass.
+        .dependencyFlags = 0,
     });
     pair->second = device->GetLogical().CreateRenderPass({
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,

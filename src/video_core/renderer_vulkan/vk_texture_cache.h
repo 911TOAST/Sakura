@@ -40,10 +40,19 @@ class RenderPassCache;
 class StagingBufferPool;
 class Scheduler;
 
-/// True when AFBC-native layout tracking is active: the experimental toggle is on and the device
-/// is a Mali GPU (whose driver applies lossless AFBC only to images kept out of GENERAL). When
-/// false every image rests in GENERAL exactly as before, so the legacy path is unchanged.
+/// True when AFBC-native layout tracking is active for RENDER TARGETS: the experimental toggle is
+/// on, the device is a Mali GPU (whose driver applies lossless AFBC only to images kept out of
+/// GENERAL), and VK_EXT_attachment_feedback_loop_layout lets a render target be sampled without
+/// leaving its attachment layout. When false, render targets rest in GENERAL exactly as before.
 [[nodiscard]] bool UseAfbcLayouts(const Device& device);
+
+/// True when per-image optimal REST layouts are tracked at all (the toggle is on and the device
+/// is Mali). This is a weaker condition than UseAfbcLayouts(): images that are never render
+/// targets — pure sampled textures — rest in SHADER_READ_ONLY_OPTIMAL without needing the
+/// feedback-loop extension, because nothing ever samples them *while rendering to them*. All
+/// layout bookkeeping (TransitionLayout, transfer guards, descriptor layout propagation) gates
+/// on this; UseAfbcLayouts only additionally unlocks attachment-optimal rest layouts.
+[[nodiscard]] bool UseOptimalRestLayouts(const Device& device);
 
 class TextureCacheRuntime {
 public:
@@ -104,8 +113,11 @@ public:
 
     void TransitionImageLayout(Image& image);
 
-    /// AFBC layout hooks invoked by the texture cache before an image is rendered to or sampled.
-    /// No-ops unless UseAfbcLayouts() is active; the legacy GENERAL path is then untouched.
+    /// Layout hooks invoked by the texture cache before an image is rendered to or sampled.
+    /// PrepareRenderTargetLayout only acts under UseAfbcLayouts() (attachment-optimal rest
+    /// layouts need the feedback-loop extension); PrepareSampledImageLayout acts whenever
+    /// UseOptimalRestLayouts() is active, but skips images that rest in GENERAL. The legacy
+    /// GENERAL path is untouched when the toggle is off.
     void PrepareRenderTargetLayout(Image& image);
     void PrepareSampledImageLayout(Image& image);
 
@@ -241,6 +253,17 @@ public:
     [[nodiscard]] VkRenderPass RenderPassStoreElide(u16 mask, bool general_layout,
                                                     bool feedback_layout, bool clear) const;
 
+    /// Variant of the pass with per-attachment store ops chosen from next-use knowledge:
+    /// \p elide_mask / \p stencil_elide select STORE_OP_DONT_CARE (next use discards the
+    /// attachment); \p none_mask / \p stencil_none select VK_ATTACHMENT_STORE_OP_NONE (this pass
+    /// never wrote the attachment, so its memory contents are preserved with zero tile
+    /// writeback; requires VK_EXT_load_store_op_none). Elision wins where both apply. Shares
+    /// pipelines and framebuffers with the storing variant.
+    [[nodiscard]] VkRenderPass RenderPassStoreOps(u16 elide_mask, bool stencil_elide,
+                                                  u16 none_mask, bool stencil_none,
+                                                  bool general_layout, bool feedback_layout,
+                                                  bool clear) const;
+
     /// Clear-variant pass that defines ONLY the aspects in \p color_mask (bit k = colour RT k)
     /// / \p depth / \p stencil at begin; every other aspect keeps LOAD. When the mask covers all
     /// present aspects this returns the prebuilt all-clear variant, so the legacy path keeps its
@@ -320,6 +343,16 @@ public:
     /// The AFBC-friendly layout this image rests in when not being rendered: SHADER_READ_ONLY_OPTIMAL
     /// for colour, DEPTH_STENCIL_ATTACHMENT_OPTIMAL for depth/stencil. GENERAL when tracking is off.
     [[nodiscard]] VkImageLayout AfbcRestLayout() const noexcept;
+
+    /// The layout this image rests in between uses, per-image:
+    ///  - pure sampled textures (no attachment, storage, or MSAA usage) rest in
+    ///    SHADER_READ_ONLY_OPTIMAL whenever layout tracking is active — no extension required,
+    ///    because such an image is never bound as a render target and can never be sampled while
+    ///    being written. Mali keeps AFBC + transaction elimination in this layout.
+    ///  - render targets rest in their attachment-optimal layout only when the feedback-loop
+    ///    extension allows sampling them in place (UseAfbcLayouts); otherwise GENERAL.
+    ///  - storage/MSAA images and the legacy path rest in GENERAL.
+    [[nodiscard]] VkImageLayout RestLayout() const noexcept;
 
     [[nodiscard]] VkImageLayout CurrentLayout() const noexcept {
         return current_layout;

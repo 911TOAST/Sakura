@@ -91,6 +91,7 @@ VK_DEFINE_HANDLE(VmaAllocator)
 #define FOR_EACH_VK_EXTENSION(EXTENSION)                                                           \
     EXTENSION(EXT, ASTC_DECODE_MODE, astc_decode_mode)                                             \
     EXTENSION(EXT, CONDITIONAL_RENDERING, conditional_rendering)                                   \
+    EXTENSION(EXT, LOAD_STORE_OP_NONE, load_store_op_none)                                         \
     EXTENSION(EXT, CONSERVATIVE_RASTERIZATION, conservative_rasterization)                         \
     EXTENSION(EXT, DEPTH_RANGE_UNRESTRICTED, depth_range_unrestricted)                             \
     EXTENSION(EXT, MEMORY_BUDGET, memory_budget)                                                   \
@@ -848,6 +849,14 @@ FN_MAX_LIMIT_LIST
     bool IsExtAttachmentFeedbackLoopLayoutSupported() const {
         return extensions.attachment_feedback_loop_layout &&
                features.attachment_feedback_loop_layout.attachmentFeedbackLoopLayout != VK_FALSE;
+    }
+
+    /// True when VK_EXT_load_store_op_none is available: attachments the current pass never
+    /// wrote can use VK_ATTACHMENT_STORE_OP_NONE, which preserves their memory contents with
+    /// zero tile writeback (STORE_OP_DONT_CARE would invalidate them; STORE writes them back).
+    /// The extension has no feature struct; presence alone enables the store ops.
+    bool IsExtLoadStoreOpNoneSupported() const {
+        return extensions.load_store_op_none;
     }
 
     bool HasTimelineSemaphore() const;

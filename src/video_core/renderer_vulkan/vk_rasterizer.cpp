@@ -573,8 +573,21 @@ void RasterizerVulkan::DrawTexture() {
                                     .y = ScaleSrc(draw_texture_state.src_y1)}};
     Extent3D src_size = {static_cast<u32>(ScaleSrc(texture.size.width)),
                          static_cast<u32>(ScaleSrc(texture.size.height)), texture.size.depth};
+    // Pass the source's tracked layout: under layout tracking a pure-sampled source rests in
+    // SHADER_READ_ONLY_OPTIMAL, and the blit helper must sample it in that layout (and must not
+    // emit a GENERAL -> SHADER_READ_ONLY barrier on it).
+    const Image* const draw_texture_src_image = texture.GetImage();
+    const VkImageLayout draw_texture_src_layout =
+        draw_texture_src_image &&
+                (draw_texture_src_image->CurrentLayout() ==
+                     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+                 draw_texture_src_image->CurrentLayout() ==
+                     VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL)
+            ? draw_texture_src_image->CurrentLayout()
+            : VK_IMAGE_LAYOUT_GENERAL;
     blit_image.BlitColor(framebuffer, texture.RenderTarget(), texture.ImageHandle(),
-                         sampler->Handle(), dst_region, src_region, src_size);
+                         sampler->Handle(), dst_region, src_region, src_size,
+                         draw_texture_src_layout);
 }
 
 void RasterizerVulkan::Clear(u32 layer_count) {
@@ -800,6 +813,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
         }
 
         if (regs.clear_surface.R && regs.clear_surface.G && regs.clear_surface.B && regs.clear_surface.A) {
+            scheduler.NotifyPassAttachmentWrites(static_cast<u16>(1u << color_attachment));
             scheduler.Record([color_attachment, clear_value, clear_rect](vk::CommandBuffer cmdbuf) {
                 const VkClearAttachment attachment{
                     .aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -810,6 +824,7 @@ void RasterizerVulkan::Clear(u32 layer_count) {
             });
         } else {
             u8 color_mask = u8(regs.clear_surface.R | regs.clear_surface.G << 1 | regs.clear_surface.B << 2 | regs.clear_surface.A << 3);
+            scheduler.NotifyPassAttachmentWrites(static_cast<u16>(1u << color_attachment));
             Region2D dst_region = {
                 Offset2D{.x = clear_rect.rect.offset.x, .y = clear_rect.rect.offset.y},
                 Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
@@ -834,6 +849,9 @@ void RasterizerVulkan::Clear(u32 layer_count) {
 
     if (use_stencil && framebuffer->HasAspectStencilBit() && regs.stencil_front_mask != 0xFF &&
         regs.stencil_front_mask != 0) {
+        scheduler.NotifyPassAttachmentWrites(static_cast<u16>(
+            ((aspect_flags & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? (1u << 8) : 0u) |
+            ((aspect_flags & VK_IMAGE_ASPECT_STENCIL_BIT) != 0 ? (1u << 9) : 0u)));
         Region2D dst_region = {
             Offset2D{.x = clear_rect.rect.offset.x, .y = clear_rect.rect.offset.y},
             Offset2D{.x = clear_rect.rect.offset.x + s32(clear_rect.rect.extent.width),
@@ -842,6 +860,9 @@ void RasterizerVulkan::Clear(u32 layer_count) {
                                      u8(regs.stencil_front_mask), regs.clear_stencil,
                                      regs.stencil_front_func_mask, dst_region);
     } else {
+        scheduler.NotifyPassAttachmentWrites(static_cast<u16>(
+            ((aspect_flags & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? (1u << 8) : 0u) |
+            ((aspect_flags & VK_IMAGE_ASPECT_STENCIL_BIT) != 0 ? (1u << 9) : 0u)));
         scheduler.Record([clear_depth = regs.clear_depth, clear_stencil = regs.clear_stencil,
                           clear_rect, aspect_flags](vk::CommandBuffer cmdbuf) {
             VkClearAttachment attachment;

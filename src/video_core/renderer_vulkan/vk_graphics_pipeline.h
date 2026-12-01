@@ -95,6 +95,15 @@ public:
     bool UsesExtendedDynamicState() const noexcept {
         return key.state.extended_dynamic_state != 0;
     }
+
+    /// Conservative per-attachment write mask for store-op decisions (Scheduler::EndRenderPass):
+    /// bit k (0..7) = colour attachment k can receive a fragment write, bit 8 = depth can be
+    /// written, bit 9 = stencil can be written. "Conservative" means uncertainty resolves toward
+    /// "written": a false positive only costs a store op that could have been elided, while a
+    /// false negative would silently drop a real write (STORE_OP_NONE discards it). Dynamic
+    /// colour-write-enable state is not tracked, so pipelines using it always report their
+    /// attachments as writable.
+    [[nodiscard]] u16 AttachmentWriteMask() const noexcept;
     GraphicsPipeline& operator=(GraphicsPipeline&&) noexcept = delete;
     GraphicsPipeline(GraphicsPipeline&&) noexcept = delete;
 
@@ -229,16 +238,20 @@ private:
     std::atomic_bool is_built{false};
     bool uses_push_descriptor{false};
 
-    /// Open-addressed ring cache (renderer_descriptor_cache). Render-thread only, like Configure.
-    /// An entry is reusable only while its guard tick is still in flight: the allocator cannot
-    /// recycle (and rewrite) the set until the GPU passes that tick, so the set still holds the
-    /// payload the entry was created with. Expired entries are invalidated in place and reused;
-    /// only when every slot is live does the ring cursor overwrite the oldest slot, so a burst of
-    /// new payloads no longer clears the whole cache.
+    /// Open-addressed ring cache (renderer_descriptor_cache). Accessed only from scheduler
+    /// command lambdas on VulkanWorker, like every other DescriptorAllocator::Commit call, so
+    /// DescriptorBank stays single-threaded. An entry is reusable only while its guard tick is
+    /// still in flight: the allocator cannot recycle (and rewrite) the set until the GPU passes
+    /// that tick, so the set still holds the payload the entry was created with. A hit refreshes
+    /// both the pool slot's tick and the entry's guard tick to the current submission, otherwise
+    /// a later Commit would recycle the set out from under the re-binding draw. Expired entries
+    /// are invalidated in place and reused; only when every slot is live does the ring cursor
+    /// overwrite the oldest slot, so a burst of new payloads no longer clears the whole cache.
     struct DescriptorSetCacheEntry {
         u64 payload_hash;
         VkDescriptorSet set;
         u64 guard_tick;
+        size_t slot_index;
         bool valid;
     };
     static constexpr size_t MAX_DESCRIPTOR_SET_CACHE_ENTRIES = 128;

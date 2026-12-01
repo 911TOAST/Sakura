@@ -291,9 +291,13 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
         (image_ci.usage & VK_IMAGE_USAGE_STORAGE_BIT) == 0;
     // Only ask the driver for rates on images that could actually take them; sampled-only
     // textures are the majority of image creations and must not pay for a format probe.
+    // Fixed-rate compression is lossy (6/5/4 bpc): it is opt-in only, strictly behind
+    // mali_afrc. Previously native_gpu_mode / Malikan mode enabled it implicitly, silently
+    // banding >= 256x256 color targets — including R16G16B16A16_SFLOAT HDR targets, normal
+    // G-buffers and velocity maps. Without mali_afrc, images stay uncompressed and any
+    // bandwidth saving comes from the lossless AFBC layout path instead.
     const bool afrc_profile =
-        afrc_shape && (Settings::values.mali_afrc.GetValue() ||
-                       Settings::values.native_gpu_mode.GetValue() || device.IsMalikanMode());
+        afrc_shape && Settings::values.mali_afrc.GetValue();
     const VkImageCompressionFixedRateFlagsEXT afrc_rates =
         afrc_profile ? device.GetFixedRateCompressionFlags(image_ci) : 0;
     const VkImageCompressionFixedRateFlagsEXT afrc_rate =
@@ -702,7 +706,9 @@ struct RangedBarrierRange {
 };
 void CopyBufferToImage(vk::CommandBuffer cmdbuf, VkBuffer src_buffer, VkImage image,
                        VkImageAspectFlags aspect_mask, bool is_initialized,
-                       std::span<const VkBufferImageCopy> copies) {
+                       std::span<const VkBufferImageCopy> copies,
+                       VkImageLayout current_layout = VK_IMAGE_LAYOUT_GENERAL,
+                       VkImageLayout final_layout = VK_IMAGE_LAYOUT_GENERAL) {
     static constexpr VkAccessFlags WRITE_ACCESS_FLAGS =
                                            VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
                                            VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
@@ -722,7 +728,7 @@ void CopyBufferToImage(vk::CommandBuffer cmdbuf, VkBuffer src_buffer, VkImage im
             .pNext = nullptr,
             .srcAccessMask = WRITE_ACCESS_FLAGS,
             .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
-            .oldLayout = is_initialized ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED,
+            .oldLayout = is_initialized ? current_layout : VK_IMAGE_LAYOUT_UNDEFINED,
             .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
@@ -736,7 +742,7 @@ void CopyBufferToImage(vk::CommandBuffer cmdbuf, VkBuffer src_buffer, VkImage im
             .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
             .dstAccessMask = WRITE_ACCESS_FLAGS | READ_ACCESS_FLAGS,
             .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .newLayout = final_layout,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = image,
@@ -1131,6 +1137,15 @@ void TextureCacheRuntime::BarrierFeedbackLoop() {
 
 void TextureCacheRuntime::ReinterpretImage(Image& dst, Image& src,
                                            std::span<const VideoCommon::ImageCopy> copies) {
+    // The raw barriers below assume GENERAL; under layout tracking the images may rest in
+    // SHADER_READ_ONLY_OPTIMAL / attachment-optimal, so bracket the helper with the transfer
+    // guard (which also keeps the tracked layouts in sync across the helper's own barriers).
+    dst.BeginTransfer();
+    src.BeginTransfer();
+    SCOPE_EXIT {
+        dst.EndTransfer();
+        src.EndTransfer();
+    };
     boost::container::small_vector<VkBufferImageCopy, 16> vk_in_copies(copies.size());
     boost::container::small_vector<VkBufferImageCopy, 16> vk_out_copies(copies.size());
     const VkImageAspectFlags src_aspect_mask = src.AspectMask();
@@ -1630,6 +1645,14 @@ void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
     boost::container::small_vector<VkImageCopy, 16> vk_copies(copies.size());
     const VkImageAspectFlags aspect_mask = dst.AspectMask();
     ASSERT(aspect_mask == src.AspectMask());
+    // The raw barriers below assume GENERAL; bracket with the transfer guard under layout
+    // tracking (see ReinterpretImage).
+    dst.BeginTransfer();
+    src.BeginTransfer();
+    SCOPE_EXIT {
+        dst.EndTransfer();
+        src.EndTransfer();
+    };
 
     std::ranges::transform(copies, vk_copies.begin(), [aspect_mask](const auto& copy) {
         return MakeImageCopy(copy, aspect_mask);
@@ -1724,6 +1747,14 @@ void TextureCacheRuntime::CopyImageMSAA(Image& dst, Image& src,
                                         std::span<const VideoCommon::ImageCopy> copies) {
     const bool msaa_to_non_msaa = src.info.num_samples > 1 && dst.info.num_samples == 1;
     if (msaa_copy_pass) {
+        // MSAACopyPass reads/writes the images through storage views, which are only valid in
+        // GENERAL; the transfer guard moves tracked images there and restores their rest layout.
+        dst.BeginTransfer();
+        src.BeginTransfer();
+        SCOPE_EXIT {
+            dst.EndTransfer();
+            src.EndTransfer();
+        };
         return msaa_copy_pass->CopyImage(dst, src, copies, msaa_to_non_msaa);
     }
     UNIMPLEMENTED_MSG("Copying images with different samples is not supported.");
@@ -1934,18 +1965,97 @@ void Image::UploadMemory(VkBuffer buffer, VkDeviceSize offset,
         return;
     }
 
-    // Regular non-MSAA upload (original behavior preserved)
-    scheduler->RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageUpload);
+    // Regular non-MSAA upload.
     auto vk_copies = TransformBufferImageCopies(copies, offset, aspect_mask);
     const VkBuffer src_buffer = buffer;
     const VkImage vk_image = *original_image;
     const VkImageAspectFlags vk_aspect_mask = aspect_mask;
     const bool was_initialized = std::exchange(initialized, true);
-
-    scheduler->Record([src_buffer, vk_image, vk_aspect_mask, was_initialized,
-                       vk_copies](vk::CommandBuffer cmdbuf) {
-        CopyBufferToImage(cmdbuf, src_buffer, vk_image, vk_aspect_mask, was_initialized, VideoCommon::FixSmallVectorADL(vk_copies));
-    });
+    const bool tracked = UseOptimalRestLayouts(runtime->device);
+    if (!was_initialized) {
+        // Fresh image: nothing in this submission references it yet, so the upload is recorded
+        // onto upload_cmdbuf (submitted ahead of cmdbuf in the same vkQueueSubmit). Recording it
+        // never closes an open render pass — no TileFlowBreak::ImageUpload tile flush.
+        const VkImageLayout rest = tracked ? RestLayout() : VK_IMAGE_LAYOUT_GENERAL;
+        scheduler->RecordUploadCommand(
+            [src_buffer, vk_image, vk_aspect_mask, vk_copies, rest](vk::CommandBuffer upload_cmdbuf) {
+                // UNDEFINED -> TRANSFER_DST -> rest: straight into the compressible rest layout
+                // (SHADER_READ_ONLY_OPTIMAL for sampled textures) without a GENERAL hop. The
+                // destination scope covers every later consumer (all shader stages sample,
+                // attachment stages read/write, transfer reads for blits).
+                const VkImageSubresourceRange full_range{
+                    .aspectMask = vk_aspect_mask,
+                    .baseMipLevel = 0,
+                    .levelCount = VK_REMAINING_MIP_LEVELS,
+                    .baseArrayLayer = 0,
+                    .layerCount = VK_REMAINING_ARRAY_LAYERS,
+                };
+                const VkImageMemoryBarrier read_barrier{
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                    .pNext = nullptr,
+                    .srcAccessMask = 0,
+                    .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                    .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                    .newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image = vk_image,
+                    .subresourceRange = full_range,
+                };
+                const VkImageMemoryBarrier write_barrier{
+                    .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+                    .pNext = nullptr,
+                    .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                    .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                    .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    .newLayout = rest,
+                    .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                    .image = vk_image,
+                    .subresourceRange = full_range,
+                };
+                upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, read_barrier);
+                upload_cmdbuf.CopyBufferToImage(src_buffer, vk_image,
+                                                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                                VideoCommon::FixSmallVectorADL(vk_copies));
+                upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                              vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, 0,
+                                              write_barrier);
+            });
+        if (tracked) {
+            // The image now really rests in `rest` (the lambda above ends there). Sync the
+            // tracker — TransitionImageLayout() is not invoked on the plain upload path, so
+            // current_layout would otherwise stay UNDEFINED and a later tracked transition
+            // would discard the freshly uploaded contents.
+            SetCurrentLayout(rest);
+        }
+    } else if (tracked) {
+        // Inline update of a live image: must stay in the main stream, ordered after everything
+        // already recorded (prior draws in this submission may still read the old contents).
+        scheduler->RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageUpload);
+        const VkImageLayout rest = RestLayout();
+        TransitionLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                         VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                         VK_ACCESS_TRANSFER_WRITE_BIT,
+                         vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT);
+        scheduler->Record([src_buffer, vk_image, vk_copies](vk::CommandBuffer cmdbuf) {
+            cmdbuf.CopyBufferToImage(src_buffer, vk_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                     vk_copies);
+        });
+        TransitionLayout(rest, VK_ACCESS_TRANSFER_WRITE_BIT,
+                         VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER);
+    } else {
+        scheduler->RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageUpload);
+        scheduler->Record([src_buffer, vk_image, vk_aspect_mask, was_initialized,
+                           vk_copies](vk::CommandBuffer cmdbuf) {
+            CopyBufferToImage(cmdbuf, src_buffer, vk_image, vk_aspect_mask, was_initialized,
+                              VideoCommon::FixSmallVectorADL(vk_copies));
+        });
+    }
 
     if (is_rescaled) {
         ScaleUp();
@@ -2196,9 +2306,31 @@ bool Image::ScaleUp(bool ignore) {
     if (aspect_mask == 0) {
         aspect_mask = ImageAspectMask(info.format);
     }
+    // The rescale paths assume GENERAL (raw blit barriers, or rescale render passes whose
+    // attachments rest in GENERAL when the feedback-loop extension is off). Move the tracked
+    // image there for the blit and restore its rest layout afterwards. No-op when tracking is
+    // off, when the image already rests in GENERAL, or under UseAfbcLayouts (the rescale
+    // framebuffers then expect the attachment-optimal rest layout, as before).
+    const bool guard = UseOptimalRestLayouts(runtime->device) && !UseAfbcLayouts(runtime->device);
     if (NeedsScaleHelper()) {
+        if (guard) {
+            BeginTransfer();
+        }
+        SCOPE_EXIT {
+            if (guard) {
+                EndTransfer();
+            }
+        };
         return BlitScaleHelper(true);
     } else {
+        if (guard) {
+            BeginTransfer();
+        }
+        SCOPE_EXIT {
+            if (guard) {
+                EndTransfer();
+            }
+        };
         BlitScale(*scheduler, *original_image, *scaled_image, info, aspect_mask, resolution);
     }
     return true;
@@ -2221,9 +2353,27 @@ bool Image::ScaleDown(bool ignore) {
     if (aspect_mask == 0) {
         aspect_mask = ImageAspectMask(info.format);
     }
+    // See ScaleUp: move the tracked image to GENERAL for the rescale and restore.
+    const bool guard = UseOptimalRestLayouts(runtime->device) && !UseAfbcLayouts(runtime->device);
     if (NeedsScaleHelper()) {
+        if (guard) {
+            BeginTransfer();
+        }
+        SCOPE_EXIT {
+            if (guard) {
+                EndTransfer();
+            }
+        };
         return BlitScaleHelper(false);
     } else {
+        if (guard) {
+            BeginTransfer();
+        }
+        SCOPE_EXIT {
+            if (guard) {
+                EndTransfer();
+            }
+        };
         BlitScale(*scheduler, *scaled_image, *original_image, info, aspect_mask, resolution, false);
     }
     return true;
@@ -2805,6 +2955,12 @@ void Framebuffer::CreateFramebuffer(TextureCacheRuntime& runtime,
 
 VkRenderPass Framebuffer::RenderPassStoreElide(u16 mask, bool general_layout, bool feedback_layout,
                                                bool clear) const {
+    return RenderPassStoreOps(mask, false, u16{0}, false, general_layout, feedback_layout, clear);
+}
+
+VkRenderPass Framebuffer::RenderPassStoreOps(u16 elide_mask, bool stencil_elide, u16 none_mask,
+                                             bool stencil_none, bool general_layout,
+                                             bool feedback_layout, bool clear) const {
     RenderPassKey key = base_key;
     key.color_clear_mask = clear ? static_cast<u8>((1u << num_color_buffers) - 1u) : u8{0};
     key.depth_clear = clear && has_depth;
@@ -2817,7 +2973,12 @@ VkRenderPass Framebuffer::RenderPassStoreElide(u16 mask, bool general_layout, bo
     const bool effective_general = general_layout || (feedback_layout && !feedback_supported);
     key.optimal_layout = use_feedback ? true : (effective_general ? false : base_key.optimal_layout);
     key.feedback_loop = use_feedback;
-    key.store_elide_mask = mask;
+    key.store_elide_mask = elide_mask;
+    key.stencil_elide = stencil_elide;
+    // Store-preservation (STORE_OP_NONE) is only meaningful when the driver supports it; the
+    // caller gates on device support, this just keeps the key honest.
+    key.store_none_mask = none_mask;
+    key.stencil_store_none = stencil_none;
     return pass_cache->Get(key);
 }
 
@@ -2865,10 +3026,10 @@ void TextureCacheRuntime::AccelerateImageUpload(
 
 void TextureCacheRuntime::TransitionImageLayout(Image& image) {
     if (!image.ExchangeInitialization()) {
-        // With AFBC tracking the image is initialized straight into its AFBC-friendly rest layout
-        // instead of GENERAL; the legacy path keeps GENERAL so behaviour is unchanged.
-        const VkImageLayout init_layout = UseAfbcLayouts(device) ? image.AfbcRestLayout()
-                                                                 : VK_IMAGE_LAYOUT_GENERAL;
+        // A fresh image rests directly in its per-image rest layout (SHADER_READ_ONLY_OPTIMAL for
+        // pure sampled textures even without the feedback-loop extension; GENERAL on the legacy
+        // path) instead of GENERAL.
+        const VkImageLayout init_layout = image.RestLayout();
         VkImageMemoryBarrier barrier{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -2888,26 +3049,43 @@ void TextureCacheRuntime::TransitionImageLayout(Image& image) {
             },
         };
         // UNDEFINED -> * needs no source synchronization: srcStage=TOP_OF_PIPE, srcAccess=0.
-        // (Routing this to upload_cmdbuf to avoid breaking an open render pass needs explicit
-        // ordering between upload_cmdbuf and cmdbuf at the Submit() boundary; see vk_scheduler.)
-        scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageLayout);
-        scheduler.Record([barrier](vk::CommandBuffer cmdbuf) {
-            cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
-                                   vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, barrier);
-        });
+        // With layout tracking active the barrier is recorded onto upload_cmdbuf, which is
+        // submitted ahead of cmdbuf in the same vkQueueSubmit, so it lands before the image's
+        // first use WITHOUT closing an open render pass (a fresh image has no prior GPU work to
+        // order against). The legacy path keeps the in-stream barrier.
+        if (UseOptimalRestLayouts(device)) {
+            scheduler.RecordUploadCommand([barrier](vk::CommandBuffer upload_cmdbuf) {
+                upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                              vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, barrier);
+            });
+        } else {
+            scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::ImageLayout);
+            scheduler.Record([barrier](vk::CommandBuffer cmdbuf) {
+                cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                       vk::PIPELINE_STAGE_GRAPHICS_COMPUTE, 0, barrier);
+            });
+        }
         image.SetCurrentLayout(init_layout);
     }
 }
 
 bool UseAfbcLayouts(const Device& device) {
-    // AFBC-rest layouts only pay off when a render target can be sampled without leaving its
-    // attachment layout, which needs VK_EXT_attachment_feedback_loop_layout. Without it (the
-    // stock Mali r44p1 blob), every render<->sample edge forces a layout transition outside the
-    // render pass, and each transition breaks the open pass into a full tile store+load. On the
-    // interleaved per-draw emulator that is a bandwidth regression, not a win, so the tracking
-    // stays inert and every image rests in GENERAL exactly as the proven path does.
-    return Settings::values.renderer_afbc_layouts.GetValue() && device.IsMali() &&
+    // AFBC-rest layouts for render targets only pay off when a render target can be sampled
+    // without leaving its attachment layout, which needs VK_EXT_attachment_feedback_loop_layout.
+    // Without it (the stock Mali r44p1 blob), every render<->sample edge forces a layout
+    // transition outside the render pass, and each transition breaks the open pass into a full
+    // tile store+load. On the interleaved per-draw emulator that is a bandwidth regression, not
+    // a win, so render targets rest in GENERAL exactly as the proven path does.
+    return UseOptimalRestLayouts(device) &&
            device.IsExtAttachmentFeedbackLoopLayoutSupported();
+}
+
+bool UseOptimalRestLayouts(const Device& device) {
+    // Per-image layout tracking is active for every Mali image when the toggle is on. Unlike
+    // UseAfbcLayouts() this does NOT require the feedback-loop extension: images that are never
+    // render targets rest in SHADER_READ_ONLY_OPTIMAL and keep AFBC + transaction elimination
+    // without it. See Image::RestLayout().
+    return Settings::values.renderer_afbc_layouts.GetValue() && device.IsMali();
 }
 
 VkImageLayout Image::AfbcRestLayout() const noexcept {
@@ -2920,10 +3098,30 @@ VkImageLayout Image::AfbcRestLayout() const noexcept {
     return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
+VkImageLayout Image::RestLayout() const noexcept {
+    if (!UseOptimalRestLayouts(runtime->device)) {
+        return VK_IMAGE_LAYOUT_GENERAL;
+    }
+    const VkImageUsageFlags usage = UsageFlags();
+    const bool is_attachment =
+        (usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) != 0;
+    const bool is_storage_or_msaa =
+        (usage & VK_IMAGE_USAGE_STORAGE_BIT) != 0 || info.num_samples > 1;
+    if (!is_attachment && !is_storage_or_msaa) {
+        // Pure sampled texture: never a render target, never storage-written, single-sampled.
+        // Nothing samples it *while writing to it*, so SHADER_READ_ONLY_OPTIMAL is always legal
+        // and keeps AFBC + TE on Mali without the feedback-loop extension.
+        return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    }
+    // Render targets (and storage/MSAA images) keep their proven rest layouts:
+    // attachment-optimal with the feedback-loop extension, GENERAL without it.
+    return AfbcRestLayout();
+}
+
 void Image::TransitionLayout(VkImageLayout new_layout, VkAccessFlags src_access,
                              VkAccessFlags dst_access, VkPipelineStageFlags src_stage,
                              VkPipelineStageFlags dst_stage) {
-    if (!UseAfbcLayouts(runtime->device)) {
+    if (!UseOptimalRestLayouts(runtime->device)) {
         // Legacy path: the GENERAL-based helpers remain solely responsible for transitions.
         return;
     }
@@ -2968,41 +3166,58 @@ void TextureCacheRuntime::PrepareRenderTargetLayout(Image& image) {
                        VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT
                  : VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     image.TransitionLayout(layout, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                           dst_access, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                           dst_access, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
                            VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
                                VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
                                VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT);
 }
 
 void TextureCacheRuntime::PrepareSampledImageLayout(Image& image) {
-    if (!UseAfbcLayouts(device)) {
+    if (!UseOptimalRestLayouts(device)) {
         return;
     }
+    if (image.RestLayout() == VK_IMAGE_LAYOUT_GENERAL) {
+        // Images that rest in GENERAL (render targets without the feedback-loop extension,
+        // storage/MSAA images, the legacy path) are sampled directly in GENERAL; moving them to
+        // SHADER_READ_ONLY_OPTIMAL here would desync them from their render passes'
+        // initialLayout=GENERAL.
+        return;
+    }
+    // The dst scope must cover every stage that samples images, not just fragment + compute:
+    // vertex/tessellation/geometry shaders sample displacement, heightmap and skinning textures,
+    // and this transition is the barrier making the image's contents visible to them.
     image.TransitionLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                           VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                           VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+                           VK_ACCESS_SHADER_READ_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER,
+                           VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
+                               VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT |
+                               VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT |
+                               VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT |
+                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
                                VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
 }
 
 void Image::BeginTransfer() {
-    if (!UseAfbcLayouts(runtime->device)) {
+    if (!UseOptimalRestLayouts(runtime->device)) {
         return;
     }
+    // Into GENERAL: the raw-barrier transfer helpers (blits, copies, downloads) assume GENERAL,
+    // so the transfer guard keeps them tracker-consistent. The copy round-trips to
+    // TRANSFER_DST_OPTIMAL internally and EndTransfer restores the rest layout.
     TransitionLayout(VK_IMAGE_LAYOUT_GENERAL,
                      VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
                      VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
-                     VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+                     vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_TRANSFER_BIT);
 }
 
 void Image::EndTransfer() {
-    if (!UseAfbcLayouts(runtime->device)) {
+    if (!UseOptimalRestLayouts(runtime->device)) {
         return;
     }
-    TransitionLayout(AfbcRestLayout(),
+    TransitionLayout(RestLayout(),
                      VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT,
                      VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+                     VK_PIPELINE_STAGE_TRANSFER_BIT, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER);
 }
 
 Image* ImageView::GetImage() const noexcept {

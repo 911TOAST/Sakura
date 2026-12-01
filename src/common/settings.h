@@ -593,6 +593,14 @@ struct Values {
     SwitchableSetting<bool> renderer_narrow_pass_barriers{linkage, true, "renderer_narrow_pass_barriers",
                                                           Category::RendererDebug,
                                                           Specialization::Default, true, true};
+    // Present filters (FSR, FXAA, SMAA, SGSR) keep their full-screen intermediates in
+    // R8G8B8A8_UNORM (32bpp) instead of R16G16B16A16_SFLOAT (64bpp) — half the DRAM/tile
+    // bandwidth per pass on a tile-based GPU. Lossless for the 8-bit LDR framebuffers the
+    // Switch presents (the filters themselves are 8-bit-native); turn off to restore the
+    // 16-bit float intermediates (relevant if a title shows sharpening/AA banding).
+    SwitchableSetting<bool> renderer_ldr_32bpp_present{linkage, true, "renderer_ldr_32bpp_present",
+                                                       Category::RendererDebug,
+                                                       Specialization::Default, true, true};
     // Second half of the steady-state draw: when the same pipeline is configured again and no
     // register write, guest-memory invalidation or render pass start happened in between, the
     // pipeline, the descriptor sets and the dynamic state the previous Configure emitted are still

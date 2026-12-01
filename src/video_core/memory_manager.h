@@ -162,21 +162,26 @@ public:
     u8* GetSpan(const GPUVAddr src_addr, const std::size_t size);
 
 private:
-    /// Tiny translation TLB (see GpuToCpuAddress). 16-byte entries so std::atomic<T> never tears
-    /// a page key away from its base on concurrent read/invalidate.
-    struct TlbEntry {
-        u64 page_key{};
-        u32 base_units{}; ///< Device base >> cpu_page_bits
-        u32 valid{};
-    };
-    static constexpr size_t kTlbEntries = 4;
+    /// Tiny translation TLB (see GpuToCpuAddress). Each entry is a single lock-free u64 packing
+    /// valid (1b, bit 63) | page_key (24b, bits 62..39) | base_units (28b, bits 38..11), so a
+    /// reader never pairs a page key with a base written by a different mapping generation and
+    /// the compiler emits a plain load/store instead of a libatomic lock (a 16-byte
+    /// std::atomic<T> is not lock-free on ARMv8 without LSE atomics).
+    static constexpr u64 kTlbValidBit = 1ULL << 63;
+    static constexpr u64 kTlbKeyShift = 39;
+    static constexpr u64 kTlbKeyMask = (1ULL << 24) - 1;
+    static constexpr u64 kTlbBaseShift = 11;
+    static constexpr u64 kTlbBaseMask = (1ULL << 28) - 1;
+    /// 16 single-way entries: simultaneous VBO + IBO + UBO + texture-validation bursts hammer
+    /// more than 4 distinct pages at once, which thrashed the previous 4-entry table.
+    static constexpr size_t kTlbEntries = 16;
     void InvalidateGpuTlb() const noexcept {
         for (auto& slot : tlb_entries) {
-            slot.store(TlbEntry{}, std::memory_order_relaxed);
+            slot.store(0, std::memory_order_relaxed);
         }
     }
     std::optional<DAddr> GpuToCpuAddressImpl(GPUVAddr gpu_addr) const;
-    mutable std::array<std::atomic<TlbEntry>, kTlbEntries> tlb_entries{};
+    mutable std::array<std::atomic<u64>, kTlbEntries> tlb_entries{};
 
     template <bool is_big_pages, typename FuncMapped, typename FuncReserved, typename FuncUnmapped>
     inline void MemoryOperation(GPUVAddr gpu_src_addr, std::size_t size, FuncMapped&& func_mapped,

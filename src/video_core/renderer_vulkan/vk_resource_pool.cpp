@@ -11,42 +11,59 @@ namespace Vulkan {
 ResourcePool::ResourcePool(MasterSemaphore& master_semaphore_, size_t grow_step_)
     : master_semaphore{&master_semaphore_}, grow_step{grow_step_} {}
 
+void ResourcePool::RefreshTick(size_t index) noexcept {
+    ticks[index] = master_semaphore->CurrentTick();
+}
+
 size_t ResourcePool::CommitResource() {
-    // Completed ticks never go backwards. Reuse known-free resources without a driver query.
-    u64 gpu_tick = master_semaphore->KnownGpuTick();
-    const auto search = [this, &gpu_tick](size_t begin, size_t end) -> std::optional<size_t> {
-        for (size_t iterator = begin; iterator < end; ++iterator) {
-            if (gpu_tick >= ticks[iterator]) {
-                ticks[iterator] = master_semaphore->CurrentTick();
-                return iterator;
+    // Completed ticks never go backwards. wait_queue holds every allocated resource in commit
+    // order; commits stamp the non-decreasing CurrentTick, so the front always carries the
+    // oldest guard tick and a single comparison usually replaces the old O(n) ticks[] scan.
+    // ticks[] stays the authority: RefreshTick may re-arm an entry for the descriptor-set
+    // reuse cache without touching the queue, so a front whose stored tick has passed but
+    // whose ticks[] guard has not is re-armed and the queue is scanned for the next free one.
+    const auto try_acquire = [&]() -> std::optional<size_t> {
+        if (wait_queue.empty() || master_semaphore->KnownGpuTick() < wait_queue.front().first) {
+            // Front (oldest guard) still in flight: every queued resource is too.
+            return std::nullopt;
+        }
+        if (master_semaphore->KnownGpuTick() >= ticks[wait_queue.front().second]) {
+            const size_t index = wait_queue.front().second;
+            wait_queue.pop_front();
+            // Re-stamp for the new submission and push to the back; CurrentTick >= the popped
+            // tick, so the queue stays tick-ordered.
+            ticks[index] = master_semaphore->CurrentTick();
+            wait_queue.emplace_back(ticks[index], index);
+            return index;
+        }
+        // Front was re-armed by RefreshTick (rare: only after a descriptor-set cache hit);
+        // scan the rest for a genuinely free entry.
+        for (auto it = std::next(wait_queue.begin()); it != wait_queue.end(); ++it) {
+            if (master_semaphore->KnownGpuTick() >= ticks[it->second]) {
+                const size_t index = it->second;
+                wait_queue.erase(it);
+                ticks[index] = master_semaphore->CurrentTick();
+                wait_queue.emplace_back(ticks[index], index);
+                return index;
             }
         }
         return std::nullopt;
     };
-    const auto find_free = [&]() -> std::optional<size_t> {
-        if (const auto found = search(hint_iterator, ticks.size())) {
-            return found;
-        }
-        return search(0, hint_iterator);
-    };
-    std::optional<size_t> found = find_free();
-    if (!found && !ticks.empty()) {
-        // Refresh only under pressure, then retry before allocating another pool page.
+    if (const auto found = try_acquire()) {
+        return *found;
+    }
+    if (!wait_queue.empty()) {
+        // Under pressure only: refresh the fence once, then retry before allocating another
+        // pool page.
         master_semaphore->Refresh();
-        const u64 refreshed_tick = master_semaphore->KnownGpuTick();
-        if (refreshed_tick > gpu_tick) {
-            gpu_tick = refreshed_tick;
-            found = find_free();
+        if (const auto found = try_acquire()) {
+            return *found;
         }
     }
-    if (!found) {
-        const size_t free_resource = ManageOverflow();
-        ticks[free_resource] = master_semaphore->CurrentTick();
-        found = free_resource;
-    }
-    // Free iterator is hinted to the resource after the one that's been committed.
-    hint_iterator = (*found + 1) % ticks.size();
-    return *found;
+    const size_t free_resource = ManageOverflow();
+    ticks[free_resource] = master_semaphore->CurrentTick();
+    wait_queue.emplace_back(ticks[free_resource], free_resource);
+    return free_resource;
 }
 
 size_t ResourcePool::ManageOverflow() {

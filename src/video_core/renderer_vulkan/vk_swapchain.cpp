@@ -281,7 +281,7 @@ void Swapchain::Present(VkSemaphore render_semaphore, u32 presented_image) {
     const auto present_queue{device.GetPresentQueue()};
     const u64 present_id = ++present_id_counter;
     pending_present_time = VkPresentTimeGOOGLE{
-        .presentID = present_id,
+        .presentID = static_cast<u32>(present_id),
         .desiredPresentTime = NextDesiredPresentTime(),
     };
     VkPresentTimesInfoGOOGLE present_times{

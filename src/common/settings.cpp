@@ -242,6 +242,11 @@ void ApplyPerformanceProfile() {
     values.barrier_feedback_loops.SetValue(true);
     values.use_fast_gpu_time.SetValue(true);
     values.fast_gpu_time.SetValue(GpuOverclock::High);
+    // GpuAccuracy::Low skips the MustFlushRegion texture readback checks (vk_rasterizer.cpp
+    // IsGPULevelHigh gate): readback-dependent effects (lens flare, water, CPU-polled render
+    // targets) can be stale under this profile. That is the deliberate performance trade-off;
+    // titles that need those effects should set GPU accuracy to High per-game, which re-enables
+    // the flush checks while reactive flushing (enabled above) keeps the common path cheap.
     values.gpu_accuracy.SetValue(GpuAccuracy::Low);
     values.current_gpu_accuracy = GpuAccuracy::Low;
     values.vram_usage_mode.SetValue(VramUsageMode::Aggressive);

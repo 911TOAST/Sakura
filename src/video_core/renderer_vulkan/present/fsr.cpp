@@ -21,6 +21,16 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 
 namespace Vulkan {
+
+namespace {
+// 32bpp LDR intermediates halve the per-pass DRAM/tile bandwidth on a tiler. The Switch
+// presents 8-bit framebuffers and every one of these filters is 8-bit-native; the setting
+// restores the 16-bit float intermediates if a title shows AA/sharpening banding.
+VkFormat ColorFormat() {
+    return Settings::values.renderer_ldr_32bpp_present.GetValue() ? VK_FORMAT_R8G8B8A8_UNORM
+                                                                  : VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+} // namespace
 using namespace FSR;
 
 using PushConstants = std::array<u32, 4 * 4>;
@@ -44,15 +54,15 @@ FSR::FSR(const Device& device, MemoryAllocator& memory_allocator, size_t image_c
 void FSR::CreateImages(const Device& device) {
     m_dynamic_images.resize(m_image_count);
     for (auto& images : m_dynamic_images) {
-        images.images[Easu] = CreateWrappedImage(m_memory_allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
-        images.images[Rcas] = CreateWrappedImage(m_memory_allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
-        images.image_views[Easu] = CreateWrappedImageView(device, images.images[Easu], VK_FORMAT_R16G16B16A16_SFLOAT);
-        images.image_views[Rcas] = CreateWrappedImageView(device, images.images[Rcas], VK_FORMAT_R16G16B16A16_SFLOAT);
+        images.images[Easu] = CreateWrappedImage(m_memory_allocator, m_extent, ColorFormat());
+        images.images[Rcas] = CreateWrappedImage(m_memory_allocator, m_extent, ColorFormat());
+        images.image_views[Easu] = CreateWrappedImageView(device, images.images[Easu], ColorFormat());
+        images.image_views[Rcas] = CreateWrappedImageView(device, images.images[Rcas], ColorFormat());
     }
 }
 
 void FSR::CreateRenderPasses(const Device& device) {
-    m_renderpass = CreateWrappedRenderPass(device, VK_FORMAT_R16G16B16A16_SFLOAT);
+    m_renderpass = CreateWrappedRenderPass(device, ColorFormat());
     for (auto& images : m_dynamic_images) {
         images.framebuffers[Easu] = CreateWrappedFramebuffer(device, m_renderpass, images.image_views[Easu], m_extent);
         images.framebuffers[Rcas] = CreateWrappedFramebuffer(device, m_renderpass, images.image_views[Rcas], m_extent);

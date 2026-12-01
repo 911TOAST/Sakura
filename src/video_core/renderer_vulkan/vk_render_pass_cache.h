@@ -48,6 +48,17 @@ struct RenderPassKey {
     /// loadOp/storeOp do not affect render pass compatibility, so this variant shares pipelines and
     /// framebuffers with the storing variant of the same key.
     u16 store_elide_mask{};
+    /// Stencil half of the elision: the depth attachment's stencilStoreOp uses DONT_CARE because
+    /// the next pass re-clears (or never reads) stencil. Tracked separately from store_elide_mask
+    /// so a pass that writes depth but not stencil still keeps its depth store.
+    bool stencil_elide{};
+    /// Per-attachment store preservation (VK_EXT_load_store_op_none): bit k set means attachment k
+    /// was NOT written by this pass, so VK_ATTACHMENT_STORE_OP_NONE preserves its memory contents
+    /// with zero tile writeback. Requires a LOAD (not CLEAR) loadOp — a begin-time clear lives in
+    /// the tile and would never reach memory. Ignored for attachments whose elide bit is set.
+    u16 store_none_mask{};
+    /// Stencil half of store preservation: the depth attachment's stencilStoreOp uses NONE.
+    bool stencil_store_none{};
 };
 
 } // namespace Vulkan
@@ -68,6 +79,9 @@ struct hash<Vulkan::RenderPassKey> {
         value ^= static_cast<size_t>(key.feedback_loop) << 62;
         value ^= static_cast<size_t>(key.afbc_layout) << 4;
         value ^= static_cast<size_t>(key.store_elide_mask) * 0x9E3779B97F4A7C15ULL;
+        value ^= static_cast<size_t>(key.stencil_elide) << 3;
+        value ^= static_cast<size_t>(key.store_none_mask) * 0xD6E8FEB86659FD93ULL;
+        value ^= static_cast<size_t>(key.stencil_store_none) << 5;
         return value;
     }
 };

@@ -297,12 +297,30 @@ constexpr std::array<VkPipelineShaderStageCreateInfo, 2> MakeStages(
     };
 }
 
+/// The layout a texture-cache image must be declared with in a sampled descriptor. Under the
+/// per-image layout-tracking scheme images that are never render targets rest in
+/// SHADER_READ_ONLY_OPTIMAL; declaring GENERAL for them is undefined behaviour on tiled drivers
+/// (Mali) and reads garbage. Everything else is sampled in GENERAL as before.
+VkImageLayout TrackedSampledLayout(const ImageView& image_view) {
+    const Image* const image = image_view.GetImage();
+    if (!image) {
+        return VK_IMAGE_LAYOUT_GENERAL;
+    }
+    const VkImageLayout tracked = image->CurrentLayout();
+    if (tracked == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ||
+        tracked == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL) {
+        return tracked;
+    }
+    return VK_IMAGE_LAYOUT_GENERAL;
+}
+
 void UpdateOneTextureDescriptorSet(const Device& device, VkDescriptorSet descriptor_set,
-                                   VkSampler sampler, VkImageView image_view) {
+                                   VkSampler sampler, VkImageView image_view,
+                                   VkImageLayout image_layout = VK_IMAGE_LAYOUT_GENERAL) {
     const VkDescriptorImageInfo image_info{
         .sampler = sampler,
         .imageView = image_view,
-        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .imageLayout = image_layout,
     };
     const VkWriteDescriptorSet write_descriptor_set{
         .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
@@ -321,16 +339,17 @@ void UpdateOneTextureDescriptorSet(const Device& device, VkDescriptorSet descrip
 
 void UpdateTwoTexturesDescriptorSet(const Device& device, VkDescriptorSet descriptor_set,
                                     VkSampler sampler, VkImageView image_view_0,
-                                    VkImageView image_view_1) {
+                                    VkImageView image_view_1,
+                                    VkImageLayout image_layout = VK_IMAGE_LAYOUT_GENERAL) {
     const VkDescriptorImageInfo image_info_0{
         .sampler = sampler,
         .imageView = image_view_0,
-        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .imageLayout = image_layout,
     };
     const VkDescriptorImageInfo image_info_1{
         .sampler = sampler,
         .imageView = image_view_1,
-        .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .imageLayout = image_layout,
     };
     const std::array write_descriptor_sets{
         VkWriteDescriptorSet{
@@ -443,8 +462,11 @@ void TransitionImageLayout(vk::CommandBuffer& cmdbuf, VkImage image, VkImageLayo
 void RecordShaderReadBarrier(Scheduler& scheduler, const ImageView& image_view) {
     const VkImage image = image_view.ImageHandle();
     const VkImageSubresourceRange subresource_range = SubresourceRangeFromView(image_view);
+    // The barrier must declare the image's actual layout: under layout tracking a sampled image
+    // rests in SHADER_READ_ONLY_OPTIMAL, and a GENERAL->GENERAL barrier on it would be invalid.
+    const VkImageLayout tracked_layout = TrackedSampledLayout(image_view);
     scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BlitImage);
-    scheduler.Record([image, subresource_range](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([image, subresource_range, tracked_layout](vk::CommandBuffer cmdbuf) {
         const VkImageMemoryBarrier barrier{
             .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -453,8 +475,8 @@ void RecordShaderReadBarrier(Scheduler& scheduler, const ImageView& image_view) 
                              VK_ACCESS_SHADER_WRITE_BIT |
                              VK_ACCESS_TRANSFER_WRITE_BIT,
             .dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
-            .oldLayout = VK_IMAGE_LAYOUT_GENERAL,
-            .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+            .oldLayout = tracked_layout,
+            .newLayout = tracked_layout,
             .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
             .image = image,
@@ -549,13 +571,15 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, const ImageV
     const VkSampler sampler = is_linear ? *linear_sampler : *nearest_sampler;
     const VkPipeline pipeline = FindOrEmplaceColorPipeline(key);
     const VkImageView src_view = src_image_view.Handle(Shader::TextureType::Color2D);
+    const VkImageLayout src_tracked_layout = TrackedSampledLayout(src_image_view);
 
     RecordShaderReadBarrier(scheduler, src_image_view);
     scheduler.RequestRenderpass(dst_framebuffer, true);
     scheduler.Record([this, dst_region, src_region, pipeline, layout, sampler,
-                      src_view](vk::CommandBuffer cmdbuf) {
+                      src_view, src_tracked_layout](vk::CommandBuffer cmdbuf) {
         const VkDescriptorSet descriptor_set = one_texture_descriptor_allocator.Commit();
-        UpdateOneTextureDescriptorSet(device, descriptor_set, sampler, src_view);
+        UpdateOneTextureDescriptorSet(device, descriptor_set, sampler, src_view,
+                                      src_tracked_layout);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptor_set,
                                   nullptr);
@@ -568,7 +592,7 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, const ImageV
 void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, VkImageView src_image_view,
                                 VkImage src_image, VkSampler src_sampler,
                                 const Region2D& dst_region, const Region2D& src_region,
-                                const Extent3D& src_size) {
+                                const Extent3D& src_size, VkImageLayout src_layout) {
     const BlitImagePipelineKey key{
         .renderpass = dst_framebuffer->RenderPass(true),
         .operation = Tegra::Engines::Fermi2D::Operation::SrcCopy,
@@ -576,18 +600,34 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, VkImageView 
     const VkPipelineLayout layout = *one_texture_pipeline_layout;
     const VkPipeline pipeline = FindOrEmplaceColorPipeline(key);
     scheduler.RequestOutsideRenderPassOperationContext(TileFlowBreak::BlitImage);
+    // The descriptor must declare the layout the image is sampled in. When the caller's image
+    // already rests in SHADER_READ_ONLY_OPTIMAL (layout tracking) no transition is emitted;
+    // otherwise the recorded barrier moves GENERAL -> SHADER_READ_ONLY_OPTIMAL and the
+    // descriptor declares that layout. Declaring GENERAL for a SHADER_READ_ONLY_OPTIMAL image
+    // is undefined behaviour on tiled drivers (Mali) and reads garbage.
     scheduler.Record([this, dst_framebuffer, src_image_view, src_image, src_sampler, dst_region,
-                      src_region, src_size, pipeline, layout](vk::CommandBuffer cmdbuf) {
-        TransitionImageLayout(cmdbuf, src_image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                      src_region, src_size, pipeline, layout,
+                      already_optimal = src_layout ==
+                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL](
+                         vk::CommandBuffer cmdbuf) {
+        if (!already_optimal) {
+            TransitionImageLayout(cmdbuf, src_image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
         BeginRenderPass(cmdbuf, dst_framebuffer);
         const VkDescriptorSet descriptor_set = one_texture_descriptor_allocator.Commit();
-        UpdateOneTextureDescriptorSet(device, descriptor_set, src_sampler, src_image_view);
+        UpdateOneTextureDescriptorSet(device, descriptor_set, src_sampler, src_image_view,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptor_set,
                                   nullptr);
         BindBlitState(cmdbuf, layout, dst_region, src_region, src_size);
         cmdbuf.Draw(3, 1, 0, 0);
         cmdbuf.EndRenderPass();
+        if (!already_optimal) {
+            // Restore the GENERAL rest layout the caller (and the layout tracker) assumes.
+            TransitionImageLayout(cmdbuf, src_image, VK_IMAGE_LAYOUT_GENERAL,
+                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
     });
 }
 
@@ -610,14 +650,15 @@ void BlitImageHelper::BlitDepthStencil(const Framebuffer* dst_framebuffer,
     const VkPipeline pipeline = FindOrEmplaceDepthStencilPipeline(key);
     const VkImageView src_depth_view = src_image_view.DepthView();
     const VkImageView src_stencil_view = src_image_view.StencilView();
+    const VkImageLayout src_tracked_layout = TrackedSampledLayout(src_image_view);
 
     RecordShaderReadBarrier(scheduler, src_image_view);
     scheduler.RequestRenderpass(dst_framebuffer, true);
     scheduler.Record([dst_region, src_region, pipeline, layout, sampler, src_depth_view,
-                      src_stencil_view, this](vk::CommandBuffer cmdbuf) {
+                      src_stencil_view, src_tracked_layout, this](vk::CommandBuffer cmdbuf) {
         const VkDescriptorSet descriptor_set = two_textures_descriptor_allocator.Commit();
         UpdateTwoTexturesDescriptorSet(device, descriptor_set, sampler, src_depth_view,
-                                       src_stencil_view);
+                                       src_stencil_view, src_tracked_layout);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptor_set,
                                   nullptr);
@@ -748,7 +789,9 @@ void BlitImageHelper::Convert(VkPipeline pipeline, const Framebuffer* dst_frameb
 
     RecordShaderReadBarrier(scheduler, src_image_view);
     scheduler.RequestRenderpass(dst_framebuffer, true);
-    scheduler.Record([pipeline, layout, sampler, src_view, extent, this](vk::CommandBuffer cmdbuf) {
+    scheduler.Record([pipeline, layout, sampler, src_view, extent,
+                      tracked_layout = TrackedSampledLayout(src_image_view),
+                      this](vk::CommandBuffer cmdbuf) {
         const VkOffset2D offset{
             .x = 0,
             .y = 0,
@@ -770,7 +813,7 @@ void BlitImageHelper::Convert(VkPipeline pipeline, const Framebuffer* dst_frameb
             .tex_offset = {0.0f, 0.0f},
         };
         const VkDescriptorSet descriptor_set = one_texture_descriptor_allocator.Commit();
-        UpdateOneTextureDescriptorSet(device, descriptor_set, sampler, src_view);
+        UpdateOneTextureDescriptorSet(device, descriptor_set, sampler, src_view, tracked_layout);
 
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptor_set,
@@ -790,11 +833,12 @@ void BlitImageHelper::ConvertDepthStencil(VkPipeline pipeline, const Framebuffer
     const VkImageView src_stencil_view = src_image_view.StencilView();
     const VkSampler sampler = *nearest_sampler;
     const VkExtent2D extent = GetConversionExtent(src_image_view);
+    const VkImageLayout src_tracked_layout = TrackedSampledLayout(src_image_view);
 
     RecordShaderReadBarrier(scheduler, src_image_view);
     scheduler.RequestRenderpass(dst_framebuffer, true);
     scheduler.Record([pipeline, layout, sampler, src_depth_view, src_stencil_view, extent,
-                      this](vk::CommandBuffer cmdbuf) {
+                      src_tracked_layout, this](vk::CommandBuffer cmdbuf) {
         const VkOffset2D offset{
             .x = 0,
             .y = 0,
@@ -817,7 +861,7 @@ void BlitImageHelper::ConvertDepthStencil(VkPipeline pipeline, const Framebuffer
         };
         const VkDescriptorSet descriptor_set = two_textures_descriptor_allocator.Commit();
         UpdateTwoTexturesDescriptorSet(device, descriptor_set, sampler, src_depth_view,
-                                       src_stencil_view);
+                                       src_stencil_view, src_tracked_layout);
         cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, descriptor_set,
                                   nullptr);

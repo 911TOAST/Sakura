@@ -334,7 +334,13 @@ void DefineEntryPoint(const IR::Program& program, EmitContext& ctx, Id main) {
 void SetupDenormControl(const Profile& profile, const IR::Program& program, EmitContext& ctx,
                         Id main_func) {
     const Info& info{program.info};
-    if (profile.mali_fast_math && profile.support_fp32_denorm_flush) {
+    // Fast-math is fragment-only (see SetupSignedNanCapabilities): forcing DenormFlushToZero 32
+    // on vertex/tessellation/geometry breaks position invariance between depth pre-passes and
+    // colour passes (Z-fighting) and shows up as shadow-cascade/skinning seams, and on compute
+    // shaders it can break physics/culling. Non-fragment stages take the normal
+    // uses_fp32_denorms_* path below.
+    if (profile.mali_fast_math && program.stage == Stage::Fragment &&
+        profile.support_fp32_denorm_flush) {
         // Fast-math profile flushes FP32 denorms unconditionally: the driver may then use its
         // normal (flush-to-zero) datapath instead of preserving-subnormal hardware paths.
         ctx.AddCapability(spv::Capability::DenormFlushToZero);
@@ -549,10 +555,11 @@ bool IsBoundingOp(IR::Opcode opcode) {
     return opcode == IR::Opcode::FPClamp32 || opcode == IR::Opcode::FPSaturate32;
 }
 
+// Filtered sample results are colour-like: the sampler interpolates neighbouring texels, so the
+// result is smooth and FP16-representable in practice. ImageFetch/ImageGather return raw texels —
+// depth values, bone matrices, packed lookup data — and must not be treated as colour.
 bool IsTextureColor(const IR::Inst& inst) {
     switch (inst.GetOpcode()) {
-    case IR::Opcode::ImageFetch:
-    case IR::Opcode::ImageGather:
     case IR::Opcode::ImageSampleExplicitLod:
     case IR::Opcode::ImageSampleImplicitLod:
         return true;
@@ -561,7 +568,7 @@ bool IsTextureColor(const IR::Inst& inst) {
     }
 }
 
-// Colour-like inputs: FP16-representable constants, uniforms, texel colours and FP16 data.
+// Colour-like inputs: FP16-representable constants, filtered sample results and FP16 data.
 // Interpolants and gl_FragCoord carry positions and coordinates, so math on them stays FP32.
 // Phi merges and composite (de)construction of colour values pass through: a phi whose inputs are
 // all colour-like is itself colour-like, and vector packing/unpacking of relaxed members keeps the
@@ -581,8 +588,10 @@ bool IsColorSource(const IR::Value& value, const std::unordered_set<IR::Inst*>& 
     IR::Inst* const inst{value.InstRecursive()};
     switch (inst->GetOpcode()) {
     case IR::Opcode::ConvertF32F16:
-    case IR::Opcode::GetCbufF32:
         return true;
+    // GetCbufF32 deliberately NOT colour-like: a uniform block holds every kind of float
+    // (light positions, matrices, culling planes) and FP16-narrowing an arbitrary UBO read
+    // overflows/shimmers. Only ConvertF32F16 marks an intentionally half-precision source.
     case IR::Opcode::CompositeExtractF32x4: {
         if (inst->Arg(0).IsImmediate()) {
             return false;
@@ -597,9 +606,11 @@ bool IsColorSource(const IR::Value& value, const std::unordered_set<IR::Inst*>& 
     case IR::Opcode::CompositeConstructF32x3:
     case IR::Opcode::CompositeConstructF32x4:
     case IR::Opcode::Phi:
+        // Immediates go through the same check as every other input, so an oversized constant
+        // (e.g. a fog distance packed into a phi) cuts the chain instead of silently narrowing
+        // to FP16 and overflowing.
         for (size_t i = 0; i < inst->NumArgs(); ++i) {
-            if (!inst->Arg(i).IsImmediate() &&
-                !IsColorSource(inst->Arg(i), relaxed, depth + 1)) {
+            if (!IsColorSource(inst->Arg(i), relaxed, depth + 1)) {
                 return false;
             }
         }

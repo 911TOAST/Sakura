@@ -6,6 +6,8 @@
 
 #include "common/common_types.h"
 
+#include "common/settings.h"
+
 #include "video_core/host_shaders/fxaa_frag_spv.h"
 #include "video_core/host_shaders/fxaa_vert_spv.h"
 #include "video_core/renderer_vulkan/present/fxaa.h"
@@ -15,6 +17,16 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 
 namespace Vulkan {
+
+namespace {
+// 32bpp LDR intermediates halve the per-pass DRAM/tile bandwidth on a tiler. The Switch
+// presents 8-bit framebuffers and every one of these filters is 8-bit-native; the setting
+// restores the 16-bit float intermediates if a title shows AA/sharpening banding.
+VkFormat ColorFormat() {
+    return Settings::values.renderer_ldr_32bpp_present.GetValue() ? VK_FORMAT_R8G8B8A8_UNORM
+                                                                  : VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+} // namespace
 
 FXAA::FXAA(const Device& device, MemoryAllocator& allocator, size_t image_count, VkExtent2D extent)
     : m_extent(extent)
@@ -36,13 +48,13 @@ FXAA::~FXAA() = default;
 void FXAA::CreateImages(const Device& device, MemoryAllocator& allocator) {
     for (u32 i = 0; i < m_image_count; i++) {
         Image& image = m_dynamic_images.emplace_back();
-        image.image = CreateWrappedImage(allocator, m_extent, VK_FORMAT_R16G16B16A16_SFLOAT);
-        image.image_view = CreateWrappedImageView(device, image.image, VK_FORMAT_R16G16B16A16_SFLOAT);
+        image.image = CreateWrappedImage(allocator, m_extent, ColorFormat());
+        image.image_view = CreateWrappedImageView(device, image.image, ColorFormat());
     }
 }
 
 void FXAA::CreateRenderPasses(const Device& device) {
-    m_renderpass = CreateWrappedRenderPass(device, VK_FORMAT_R16G16B16A16_SFLOAT);
+    m_renderpass = CreateWrappedRenderPass(device, ColorFormat());
 
     for (auto& image : m_dynamic_images) {
         image.framebuffer =

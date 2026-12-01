@@ -79,11 +79,11 @@ using VideoCommon::FileEnvironment;
 using VideoCommon::GenericEnvironment;
 using VideoCommon::GraphicsEnvironment;
 
-constexpr u32 CACHE_VERSION = 22; // bumped with SPIRV_CACHE_VERSION for shadow_compare_bypass
+constexpr u32 CACHE_VERSION = 23; // bumped with SPIRV_CACHE_VERSION: fragment-scoped fast-math, tightened relaxed-precision rules, gather-PCF manual shadow compare
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
 
 constexpr u32 SPIRV_CACHE_MAGIC = 0x43565053; // "SPVC"
-constexpr u32 SPIRV_CACHE_VERSION = 7; // bumped: shadow bypass defaults to constant 1.0 (manual compare gated on shadow_compare_manual_flip); gather dref uses Texture() sampled image
+constexpr u32 SPIRV_CACHE_VERSION = 8; // bumped: fragment-scoped fast-math, tightened relaxed-precision selection, 4-tap gather PCF manual shadow compare
 constexpr size_t MAX_CACHED_STAGES = 5;
 constexpr size_t MAX_CACHED_SPIRV_WORDS = 16 * 1024 * 1024 / sizeof(u32);
 constexpr size_t MAX_CACHED_PAYLOAD_SIZE = 64 * 1024 * 1024;
@@ -727,12 +727,24 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     // The relaxed precision switch changes the emitted SPIR-V itself, so it belongs in the salt
     // too: without it, shaders cached before the switch was flipped keep coming back from disk.
     // The multiplier is the relaxation revision; bump it whenever the selection rules change.
-    constexpr u64 relaxed_precision_revision = 2;
+    // (Revision 3: ImageFetch/ImageGather and UBO reads are no longer colour-like, and
+    // Phi/Composite immediates now go through the FP16 magnitude check.)
+    constexpr u64 relaxed_precision_revision = 3;
     // Compaction gating changed (now off on the dynamic vertex input path): bump so devices with
     // VK_EXT_vertex_input_dynamic_state do not reuse SPIR-V cached by builds that compacted there.
     constexpr u64 vertex_compaction_revision = 2;
     // Bump whenever the implicit-LOD workaround rules change (see force_implicit_lod_explicit).
     constexpr u64 implicit_lod_revision = 1;
+    // Bump whenever the manual shadow-compare codegen changes (currently: 4-tap gather PCF).
+    constexpr u64 shadow_compare_revision = 2;
+    // Bump whenever mali_fast_math's emission rules change even for the same toggle value
+    // (currently: denorm flush / signed-zero handling scoped to the fragment stage).
+    constexpr u64 fast_math_revision = 2;
+    // Hash the *profile* values, not the raw settings: NeedsManualShadowCompare() can force
+    // bypass/flip true on known-bad Mali drivers while the settings stay off, and the cached
+    // SPIR-V must not be shared between the two behaviours.
+    const bool shadow_bypass{profile.shadow_compare_bypass};
+    const bool shadow_flip{profile.shadow_compare_manual_flip};
     shader_cache_salt = Common::CityHash64(model_name.data(), model_name.size()) ^
                         (static_cast<u64>(device.GetDriverVersion()) << 32) ^
                         static_cast<u64>(device.ApiVersion()) ^
@@ -756,16 +768,18 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
                          (static_cast<u64>(profile.force_uint_texel_buffers) << 2) ^
                          // Shadow-compare handling changes the emitted SPIR-V (manual dref
                          // compare vs hardware compare-op samplers); keep stale cached shaders
-                         // from being paired with compare-disabled sampler bindings.
-                         (static_cast<u64>(Settings::values.shadow_compare_bypass.GetValue())
-                          << 3) ^
-                         (static_cast<u64>(Settings::values.shadow_compare_manual_flip.GetValue())
-                          << 4) ^
+                         // from being paired with compare-disabled sampler bindings. The
+                         // revisions below are separate additive terms so a codegen-only change
+                         // invalidates the cache without shifting the flag bits into each
+                         // other's positions.
+                         (static_cast<u64>(shadow_bypass) << 3) ^
+                         (static_cast<u64>(shadow_flip) << 4) ^
                          // Mali fast-math and non-uniform gating change the emitted SPIR-V
                          // (float-control execution modes, NoContraction decorations and
                          // descriptor-indexing capabilities); keep stale cached shaders out.
                          (static_cast<u64>(profile.mali_fast_math) << 5) ^
-                         (static_cast<u64>(profile.gate_nonuniform_capabilities) << 6))
+                         (static_cast<u64>(profile.gate_nonuniform_capabilities) << 6) ^
+                         (shadow_compare_revision << 8) ^ (fast_math_revision << 12))
                             << 32 ^
                         static_cast<u64>(Shader::Serialize::InfoSerializationVersion);
 

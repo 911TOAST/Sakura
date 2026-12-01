@@ -15,6 +15,7 @@
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
+#include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/surface.h"
@@ -53,7 +54,7 @@ public:
     /// touched the buffer has completed on the GPU (timeline check). Returns false when any
     /// copy cannot be written directly; the caller then falls back to the staging path.
     template <typename Fill>
-    bool TryDirectUpload(std::span<const BufferCopy> copies, Fill&& fill) {
+    bool TryDirectUpload(std::span<const VideoCommon::BufferCopy> copies, Fill&& fill) {
         if (is_null || !buffer.IsHostVisible()) {
             return false;
         }
@@ -62,13 +63,13 @@ public:
             return false;
         }
         std::span<u8> mapped = buffer.Mapped();
-        for (const BufferCopy& copy : copies) {
+        for (const VideoCommon::BufferCopy& copy : copies) {
             if (copy.dst_offset + copy.size > mapped.size() ||
                 IsRegionUsed(copy.dst_offset, copy.size)) {
                 return false;
             }
         }
-        for (const BufferCopy& copy : copies) {
+        for (const VideoCommon::BufferCopy& copy : copies) {
             fill(mapped.data() + copy.dst_offset, copy);
             buffer.Flush(copy.dst_offset, copy.size); // No-op on coherent memory.
             MarkUsage(copy.dst_offset, copy.size);

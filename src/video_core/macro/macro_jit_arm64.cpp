@@ -166,7 +166,8 @@ public:
             return nullptr;
         }
         std::memcpy(dst, src, n);
-        __builtin___clear_cache(dst, dst + n);
+        __builtin___clear_cache(reinterpret_cast<char*>(dst),
+                                reinterpret_cast<char*>(dst) + n);
         if (mprotect(reinterpret_cast<void*>(region_start), region_len,
                      PROT_READ | PROT_EXEC) != 0) {
             return nullptr;

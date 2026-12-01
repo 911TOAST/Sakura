@@ -363,6 +363,54 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transitions.push_back(transition);
 }
 
+u16 GraphicsPipeline::AttachmentWriteMask() const noexcept {
+    using Op = Maxwell::StencilOp::Op;
+    const FixedPipelineState& state = key.state;
+    if (!state.dynamic_state.rasterize_enable) {
+        // Rasterizer discard: nothing can be written, colour or depth/stencil.
+        return 0;
+    }
+    u16 mask = 0;
+    const auto& dynamic = state.dynamic_state;
+    for (size_t i = 0; i < Maxwell::NumRenderTargets; ++i) {
+        // color_formats stores Tegra::RenderTargetFormat; NONE means the attachment is unused.
+        if (static_cast<Tegra::RenderTargetFormat>(state.color_formats[i]) ==
+            Tegra::RenderTargetFormat::NONE) {
+            continue;
+        }
+        const auto& blend = state.attachments[i];
+        // Any channel write mask enables fragment colour output. Blend enable is irrelevant:
+        // an unblended write still stores. When colour writes are dynamically controlled
+        // (VK_EXT_color_write_enable) the runtime can disable them behind our back, but a false
+        // positive here only costs a store that could have been NONE'd — the safe direction.
+        if ((blend.raw & 0xF) != 0) {
+            mask |= static_cast<u16>(1u << i);
+        }
+    }
+    // Depth writes require both the test and the write enabled (a disabled depth test never
+    // writes, per the Vulkan spec's depth-test state rules).
+    if (dynamic.depth_test_enable && dynamic.depth_write_enable) {
+        mask |= 1u << 8;
+    }
+    // Stencil writes happen when the test is enabled and any per-face action is not KEEP. The
+    // guest stencil write masks are not part of the pipeline key, so a masked-to-zero stencil
+    // still reports as writable (conservative).
+    if (dynamic.stencil_enable) {
+        const auto& front = state.dynamic_state.front;
+        const auto& back = state.dynamic_state.back;
+        const bool front_writes = front.ActionStencilFail() != Op::Keep_D3D ||
+                                  front.ActionDepthFail() != Op::Keep_D3D ||
+                                  front.ActionDepthPass() != Op::Keep_D3D;
+        const bool back_writes = back.ActionStencilFail() != Op::Keep_D3D ||
+                                 back.ActionDepthFail() != Op::Keep_D3D ||
+                                 back.ActionDepthPass() != Op::Keep_D3D;
+        if (front_writes || back_writes) {
+            mask |= 1u << 9;
+        }
+    }
+    return mask;
+}
+
 template <typename Spec>
 bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     // Inline capacity has to cover the rasterizer's documented maxima (MAX_IMAGE_VIEWS = 240,
@@ -394,6 +442,18 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 ASSERT(desc.count == 1);
                 buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
                                                        desc.cbuf_offset, desc.is_written);
+                // Snapshot the SSBO descriptor words StorageBufferBinding reads out of the const
+                // buffer (u64 guest address + u64 packed size). Without this, a game that swaps
+                // the SSBO by rewriting const-buffer data (register_epoch unchanged) would let
+                // the draw-state cache reuse the previous buffer binding.
+                const GPUVAddr ssbo_addr{
+                    maxwell3d->state.shader_stages[stage].const_buffers[desc.cbuf_index].address +
+                    desc.cbuf_offset};
+                for (u32 word = 0; word < 4; ++word) {
+                    descriptor_handle_addresses.push_back(ssbo_addr + word * sizeof(u32));
+                    descriptor_handle_values.push_back(
+                        gpu_memory->Read<u32>(ssbo_addr + word * sizeof(u32)));
+                }
                 ++ssbo_index;
             }
         }
@@ -410,14 +470,18 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
                     const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
                                                  second_offset};
-                    const u32 lhs_raw{gpu_memory->Read<u32>(addr) << desc.shift_left};
-                    const u32 rhs_raw{gpu_memory->Read<u32>(separate_addr)
-                                      << desc.secondary_shift_left};
-                    const u32 raw{lhs_raw | rhs_raw};
+                    // Snapshot the raw (unshifted) words: DescriptorHandlesUnchanged re-reads
+                    // them unshifted, so storing the shifted value would make the check compare
+                    // mismatched quantities and disable draw-state reuse whenever a shift is
+                    // applied to a non-zero word.
+                    const u32 lhs_word{gpu_memory->Read<u32>(addr)};
+                    const u32 rhs_word{gpu_memory->Read<u32>(separate_addr)};
+                    const u32 raw{(lhs_word << desc.shift_left) |
+                                  (rhs_word << desc.secondary_shift_left)};
                     descriptor_handle_addresses.push_back(addr);
-                    descriptor_handle_values.push_back(lhs_raw);
+                    descriptor_handle_values.push_back(lhs_word);
                     descriptor_handle_addresses.push_back(separate_addr);
-                    descriptor_handle_values.push_back(rhs_raw);
+                    descriptor_handle_values.push_back(rhs_word);
                     return TexturePair(raw, via_header_index);
                 }
             }
@@ -648,52 +712,21 @@ void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         !render_area.uses_render_area && !needs_descriptor_cmd) {
         return;
     }
-    // Descriptor-set reuse cache (see DescriptorSetCacheEntry in the header): on a miss, commit a
-    // fresh set right here on the render thread (the allocator is otherwise touched only from the
-    // worker inside recorded lambdas; keeping every graphics Commit on one thread avoids a race).
-    // A 64-bit hash collision could in principle rebind a wrong set; with at most 32 live entries
-    // the odds are negligible and the payload is bound fresh on any miss.
-    VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
-    bool update_descriptors = true;
-    if (descriptor_set_layout && !uses_push_descriptor && bind_descriptors &&
-        Settings::values.renderer_descriptor_cache.GetValue()) {
-        const u64 payload_hash{Common::CityHash64(reinterpret_cast<const char*>(descriptor_data),
-                                                  descriptor_data_size)};
-        const u64 gpu_tick{scheduler.GetMasterSemaphore().KnownGpuTick()};
-        // Invalidate expired entries in place; free slots are reused by the insert below.
-        for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
-            if (entry.valid && gpu_tick >= entry.guard_tick) {
-                entry.valid = false;
-            }
-        }
-        for (const DescriptorSetCacheEntry& entry : descriptor_set_cache) {
-            if (entry.valid && entry.payload_hash == payload_hash) {
-                descriptor_set = entry.set;
-                update_descriptors = false;
-                break;
-            }
-        }
-        if (update_descriptors) {
-            u64 guard_tick{};
-            descriptor_set = descriptor_allocator.Commit(&guard_tick);
-            // Prefer a free slot; otherwise evict the slot under the ring cursor.
-            DescriptorSetCacheEntry* slot{};
-            for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
-                if (!entry.valid) {
-                    slot = &entry;
-                    break;
-                }
-            }
-            if (slot == nullptr) {
-                slot = &descriptor_set_cache[descriptor_set_cache_cursor];
-                descriptor_set_cache_cursor =
-                    (descriptor_set_cache_cursor + 1) % MAX_DESCRIPTOR_SET_CACHE_ENTRIES;
-            }
-            *slot = DescriptorSetCacheEntry{payload_hash, descriptor_set, guard_tick, true};
-        }
-    }
-    scheduler.Record([this, descriptor_data, descriptor_set, update_descriptors, bind_pipeline,
-                      bind_descriptors,
+    // Descriptor-set reuse cache (see DescriptorSetCacheEntry in the header). The whole
+    // lookup/commit/UpdateDescriptorSet block runs inside the recorded lambda on VulkanWorker:
+    // (1) it restores the broken fallback — with the cache disabled and no push descriptors a
+    // NULL descriptor_set used to skip binding entirely, leaving the previous pipeline's sets
+    // bound; (2) it keeps every DescriptorAllocator::Commit on the worker thread, so
+    // DescriptorBank is never touched concurrently by the render thread and ComputePipeline,
+    // BlitImage or the Uint8Pass commits inside their own recorded lambdas; (3) a cache hit
+    // refreshes the pool slot's guard tick, so a later Commit cannot recycle the set while the
+    // re-binding draw is still in flight. The lambda executes during recording, while
+    // descriptor_data is still valid in the ring.
+    const bool use_descriptor_cache{descriptor_set_layout && !uses_push_descriptor &&
+                                    bind_descriptors &&
+                                    Settings::values.renderer_descriptor_cache.GetValue()};
+    scheduler.Record([this, descriptor_data, bind_pipeline,
+                      bind_descriptors, use_descriptor_cache,
                       push_rescaling_words,
                       rescaling_data = rescaling.Data(),
                       is_rescaling, update_rescaling,
@@ -728,16 +761,65 @@ void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         if (uses_push_descriptor) {
             cmdbuf.PushDescriptorSetWithTemplateKHR(*descriptor_update_template, *pipeline_layout,
                                                     0, descriptor_data);
-        } else if (descriptor_set != VK_NULL_HANDLE) {
-            // Pre-committed on the render thread: fresh payload updates the set, a cache hit
-            // re-binds the existing set with zero vkUpdateDescriptorSets calls.
-            if (update_descriptors) {
-                device.GetLogical().UpdateDescriptorSet(descriptor_set, *descriptor_update_template,
-                                                        descriptor_data);
-            }
-            cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout, 0,
-                                      descriptor_set, nullptr);
+            return;
         }
+        VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
+        bool update_descriptors = true;
+        if (use_descriptor_cache) {
+            const u64 payload_hash{Common::CityHash64(reinterpret_cast<const char*>(descriptor_data),
+                                                      num_descriptor_entries *
+                                                          sizeof(DescriptorUpdateEntry))};
+            const MasterSemaphore& master_semaphore{scheduler.GetMasterSemaphore()};
+            const u64 gpu_tick{master_semaphore.KnownGpuTick()};
+            const u64 current_tick{master_semaphore.CurrentTick()};
+            // Invalidate expired entries in place; free slots are reused by the insert below.
+            for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+                if (entry.valid && gpu_tick >= entry.guard_tick) {
+                    entry.valid = false;
+                }
+            }
+            for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+                if (entry.valid && entry.payload_hash == payload_hash) {
+                    descriptor_set = entry.set;
+                    update_descriptors = false;
+                    // This draw re-binds the set in the current submission: re-arm the pool
+                    // slot's guard so CommitResource cannot recycle the set until the GPU
+                    // passes this tick.
+                    descriptor_allocator.RefreshGuard(entry.slot_index);
+                    entry.guard_tick = current_tick;
+                    break;
+                }
+            }
+            if (update_descriptors) {
+                u64 guard_tick{};
+                size_t slot_index{};
+                descriptor_set = descriptor_allocator.Commit(&guard_tick, &slot_index);
+                // Prefer a free slot; otherwise evict the slot under the ring cursor.
+                DescriptorSetCacheEntry* slot{};
+                for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+                    if (!entry.valid) {
+                        slot = &entry;
+                        break;
+                    }
+                }
+                if (slot == nullptr) {
+                    slot = &descriptor_set_cache[descriptor_set_cache_cursor];
+                    descriptor_set_cache_cursor =
+                        (descriptor_set_cache_cursor + 1) % MAX_DESCRIPTOR_SET_CACHE_ENTRIES;
+                }
+                *slot = DescriptorSetCacheEntry{payload_hash, descriptor_set, guard_tick,
+                                                slot_index, true};
+            }
+        } else {
+            u64 guard_tick{};
+            descriptor_set = descriptor_allocator.Commit(&guard_tick);
+        }
+        if (update_descriptors) {
+            device.GetLogical().UpdateDescriptorSet(descriptor_set, *descriptor_update_template,
+                                                    descriptor_data);
+        }
+        cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout, 0,
+                                  descriptor_set, nullptr);
     });
 }
 

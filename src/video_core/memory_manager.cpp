@@ -220,28 +220,52 @@ std::optional<DAddr> MemoryManager::GpuToCpuAddress(GPUVAddr gpu_addr) const {
     }
     // Tiny translation TLB (renderer_fast_tlb): vertex/UBO/texture validation bursts translate
     // the same small set of GPU pages repeatedly, and each miss is a multi-level page-table
-    // walk. Only page-start-aligned big-page mappings are cached, so a hit reproduces the
+    // walk. Only page-start-aligned *big-page* mappings are cached, so a hit reproduces the
     // big-page translation exactly (base + offset within the big page); anything else — small
-    // pages, non-continuous big pages — is never cached and always takes the table walk.
-    // Every mapping mutation funnels through PageTableOp/BigPageTableOp, which invalidate the
-    // whole cache. Entries are 16-byte atomics so a reader never pairs a page key with a base
-    // written by a different mapping generation.
+    // pages, non-aligned big pages — is never cached and always takes the table walk. Every
+    // mapping mutation funnels through PageTableOp/BigPageTableOp, which invalidate the whole
+    // cache. Entries are single lock-free u64s (see TlbEntry comment in the header).
     if (Settings::values.renderer_fast_tlb.GetValue()) [[likely]] {
         const u64 gpu_page{gpu_addr >> big_page_bits};
         const size_t index{static_cast<size_t>(gpu_page) & (kTlbEntries - 1)};
-        const TlbEntry entry{tlb_entries[index].load(std::memory_order_relaxed)};
-        if (entry.valid != 0 && entry.page_key == gpu_page) {
-            return DAddr{static_cast<DAddr>(entry.base_units) << cpu_page_bits} +
-                   static_cast<DAddr>(gpu_addr & big_page_mask);
+        // Both packed fields must fit; a larger space simply falls back to the table walk.
+        if (gpu_page <= kTlbKeyMask) [[likely]] {
+            const u64 entry{tlb_entries[index].load(std::memory_order_relaxed)};
+            if ((entry & kTlbValidBit) != 0 &&
+                ((entry >> kTlbKeyShift) & kTlbKeyMask) == gpu_page) {
+                return DAddr{static_cast<DAddr>((entry >> kTlbBaseShift) & kTlbBaseMask)
+                             << cpu_page_bits} +
+                       static_cast<DAddr>(gpu_addr & big_page_mask);
+            }
         }
         const GPUVAddr page_start{gpu_page << big_page_bits};
         const auto page_base{GpuToCpuAddressImpl(page_start)};
-        if (!page_base || (*page_base & big_page_mask) != 0) {
+        // Cache only genuine big-page mappings. GpuToCpuAddressImpl falls back to the 4 KiB
+        // small-page table, and a small page that happens to start on a 64 KiB boundary also
+        // yields an aligned page_base — but the rest of that big page is not backed by it.
+        // Caching such a hit would alias page_start + 0x1000.. to a bogus translation, so also
+        // require the big-page entry itself to be Mapped.
+        if (gpu_page > kTlbKeyMask || !page_base || (*page_base & big_page_mask) != 0 ||
+            GetEntry<true>(page_start) != EntryType::Mapped) {
             return GpuToCpuAddressImpl(gpu_addr);
         }
-        tlb_entries[index].store(
-            TlbEntry{gpu_page, static_cast<u32>(*page_base >> cpu_page_bits), 1},
-            std::memory_order_relaxed);
+        const u64 base_units{static_cast<u64>(*page_base >> cpu_page_bits)};
+        if (base_units > kTlbBaseMask) {
+            return GpuToCpuAddressImpl(gpu_addr);
+        }
+        tlb_entries[index].store(kTlbValidBit | (gpu_page << kTlbKeyShift) |
+                                     (base_units << kTlbBaseShift),
+                                 std::memory_order_relaxed);
+        // A concurrent Unmap() + InvalidateGpuTlb() may have zeroed the slot right before the
+        // store above landed, which would leave a stale entry cached indefinitely. Re-walk once
+        // and drop the entry when the tables no longer agree; a transiently stale *return value*
+        // is the same race GpuToCpuAddressImpl itself has and is handled by the rasterizer's
+        // invalidation callbacks.
+        const auto page_base_verify{GpuToCpuAddressImpl(page_start)};
+        if (!page_base_verify || *page_base_verify != *page_base ||
+            GetEntry<true>(page_start) != EntryType::Mapped) {
+            tlb_entries[index].store(0, std::memory_order_relaxed);
+        }
         return *page_base + static_cast<DAddr>(gpu_addr & big_page_mask);
     }
     return GpuToCpuAddressImpl(gpu_addr);

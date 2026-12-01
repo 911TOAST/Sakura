@@ -54,6 +54,12 @@ namespace Vulkan {
             if (usage == MemoryUsage::Download) {
                 return VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             }
+            if (usage == MemoryUsage::Stream) {
+                // Preferred (not required) so VMA still falls back to plain host-visible memory
+                // when no device-local host-visible heap exists; on UMA parts this steers the
+                // staging/direct-upload allocations into the single shared heap.
+                return VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            }
             return usage != MemoryUsage::DeviceLocal ? VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
                                                      : VkMemoryPropertyFlagBits{};
         }
