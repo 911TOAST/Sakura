@@ -301,7 +301,6 @@ void Scheduler::RequestRenderpass(const Framebuffer* framebuffer, bool general_l
     state.framebuffer_ptr = framebuffer;
     state.general_layout = general_layout;
     state.feedback_layout = feedback_layout;
-    pass_written_mask = 0;
     current_pass_slot = AcquirePassSlot(renderpass);
     ++render_pass_serial;
     stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
@@ -367,7 +366,6 @@ bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
     state.framebuffer_ptr = framebuffer;
     state.general_layout = false;
     state.feedback_layout = false;
-    pass_written_mask = 0;
     current_pass_slot = AcquirePassSlot(renderpass);
     ++render_pass_serial;
     stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
@@ -408,14 +406,6 @@ void Scheduler::RequestOutsideRenderPassOperationContext(TileFlowBreak reason) {
 }
 
 bool Scheduler::UpdateGraphicsPipeline(GraphicsPipeline* pipeline) {
-    // Store-preservation bookkeeping runs on EVERY call, including the same-pipeline early
-    // return below: pass_written_mask is reset at pass begin, and a pipeline that stays bound
-    // across a pass boundary must still count as writing in the new pass. ORing the same bits
-    // repeatedly is idempotent. Every draw reaches this, so the mask is complete.
-    if (pipeline) {
-        pass_written_mask |= pipeline->AttachmentWriteMask();
-    }
-
     if (state.graphics_pipeline == pipeline) {
         if (pipeline && pipeline->UsesExtendedDynamicState() &&
             state.needs_state_enable_refresh) {
@@ -745,37 +735,6 @@ void Scheduler::EndRenderPass(const Framebuffer* next_framebuffer, bool next_is_
                 }
                 u16 none_mask = 0;
                 bool stencil_none = false;
-                // DISABLED (experimental store preservation, VK_EXT_load_store_op_none):
-                // pass_written_mask is a record-time heuristic and misses writes that happen
-                // through dynamic state paths (dynamic depth/stencil write masks, dynamic
-                // colour write masks, vkCmdClearAttachments outside the wired clear sites).
-                // A false negative drops a store that was needed and the next pass reads
-                // stale/garbage contents — observed as per-frame flicker on Mali. Keep the
-                // proven next-is-clear elision only until the mask is exact.
-                constexpr bool kStorePreservationEnabled = false;
-                if (kStorePreservationEnabled && !state.renderpass_is_clear &&
-                    device.IsExtLoadStoreOpNoneSupported()) {
-                    // Written-tracking mask: bits 0..7 colour attachments, 8 depth, 9 stencil
-                    // (GraphicsPipeline::AttachmentWriteMask + explicit clears).
-                    const Framebuffer& fb = *state.framebuffer_ptr;
-                    const u32 num_colors = fb.NumColorBuffers();
-                    const u16 written = pass_written_mask;
-                    for (u32 k = 0; k < num_colors; ++k) {
-                        const bool elided = (elide_mask >> k) & 1;
-                        const bool wrote = (written >> k) & 1;
-                        if (!elided && !wrote && fb.HasAspectColorBit(k)) {
-                            none_mask |= static_cast<u16>(1u << k);
-                        }
-                    }
-                    const u32 depth_bit = num_colors;
-                    const bool depth_elided = (elide_mask >> depth_bit) & 1;
-                    if (fb.HasAspectDepthBit() && !depth_elided && (written & (1u << 8)) == 0) {
-                        none_mask |= static_cast<u16>(1u << depth_bit);
-                    }
-                    if (fb.HasAspectStencilBit() && !stencil_elide && (written & (1u << 9)) == 0) {
-                        stencil_none = true;
-                    }
-                }
                 if (elide_mask != 0 || stencil_elide || none_mask != 0 || stencil_none) {
                     current_pass_slot->pass.store(
                         state.framebuffer_ptr->RenderPassStoreOps(

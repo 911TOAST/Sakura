@@ -138,15 +138,6 @@ public:
         pass_used_transform_feedback = true;
     }
 
-    /// Marks attachment bits of the open pass as written by something the scheduler cannot see
-    /// through pipeline state — explicit vkCmdClearAttachments and the blit-based clear helpers.
-    /// Bit layout matches GraphicsPipeline::AttachmentWriteMask: bits 0..7 colour attachments,
-    /// bit 8 depth, bit 9 stencil. Used by the STORE_OP_NONE store-preservation decision in
-    /// EndRenderPass; a missed mark would drop a real write, so clear sites must call this.
-    void NotifyPassAttachmentWrites(u16 mask) noexcept {
-        pass_written_mask |= mask;
-    }
-
     /// Update the pipeline to the current execution context.
     bool UpdateGraphicsPipeline(GraphicsPipeline* pipeline);
 
@@ -310,11 +301,6 @@ public:
 
     /// True when transform feedback was recorded inside the currently open render pass.
     bool pass_used_transform_feedback = false;
-
-    /// Attachments the open pass may have written (see NotifyPassAttachmentWrites for the bit
-    /// layout). Reset when a pass begins; ORed in on every graphics pipeline bind and by clear
-    /// sites. Consulted by EndRenderPass for the STORE_OP_NONE preservation decision.
-    u16 pass_written_mask = 0;
 
 private:
     class Command {

@@ -297,9 +297,6 @@ GraphicsPipeline::GraphicsPipeline(
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
-    // The write mask is a pure function of the immutable pipeline key; compute it once here
-    // instead of on every UpdateGraphicsPipeline call (which runs per ConfigureDraw).
-    attachment_write_mask_ = ComputeAttachmentWriteMask();
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info* const info{infos[stage]};
         if (!info) {
@@ -364,58 +361,6 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transition_key_hashes.push_back(transition->key.Hash());
     transition_keys.push_back(transition->key);
     transitions.push_back(transition);
-}
-
-u16 GraphicsPipeline::AttachmentWriteMask() const noexcept {
-    return attachment_write_mask_;
-}
-
-u16 GraphicsPipeline::ComputeAttachmentWriteMask() const noexcept {
-    using Op = Maxwell::StencilOp::Op;
-    const FixedPipelineState& state = key.state;
-    if (!state.dynamic_state.rasterize_enable) {
-        // Rasterizer discard: nothing can be written, colour or depth/stencil.
-        return 0;
-    }
-    u16 mask = 0;
-    const auto& dynamic = state.dynamic_state;
-    for (size_t i = 0; i < Maxwell::NumRenderTargets; ++i) {
-        // color_formats stores Tegra::RenderTargetFormat; NONE means the attachment is unused.
-        if (static_cast<Tegra::RenderTargetFormat>(state.color_formats[i]) ==
-            Tegra::RenderTargetFormat::NONE) {
-            continue;
-        }
-        const auto& blend = state.attachments[i];
-        // Any channel write mask enables fragment colour output. Blend enable is irrelevant:
-        // an unblended write still stores. When colour writes are dynamically controlled
-        // (VK_EXT_color_write_enable) the runtime can disable them behind our back, but a false
-        // positive here only costs a store that could have been NONE'd — the safe direction.
-        if ((blend.raw & 0xF) != 0) {
-            mask |= static_cast<u16>(1u << i);
-        }
-    }
-    // Depth writes require both the test and the write enabled (a disabled depth test never
-    // writes, per the Vulkan spec's depth-test state rules).
-    if (dynamic.depth_test_enable && dynamic.depth_write_enable) {
-        mask |= 1u << 8;
-    }
-    // Stencil writes happen when the test is enabled and any per-face action is not KEEP. The
-    // guest stencil write masks are not part of the pipeline key, so a masked-to-zero stencil
-    // still reports as writable (conservative).
-    if (dynamic.stencil_enable) {
-        const auto& front = state.dynamic_state.front;
-        const auto& back = state.dynamic_state.back;
-        const bool front_writes = front.ActionStencilFail() != Op::Keep_D3D ||
-                                  front.ActionDepthFail() != Op::Keep_D3D ||
-                                  front.ActionDepthPass() != Op::Keep_D3D;
-        const bool back_writes = back.ActionStencilFail() != Op::Keep_D3D ||
-                                 back.ActionDepthFail() != Op::Keep_D3D ||
-                                 back.ActionDepthPass() != Op::Keep_D3D;
-        if (front_writes || back_writes) {
-            mask |= 1u << 9;
-        }
-    }
-    return mask;
 }
 
 template <typename Spec>

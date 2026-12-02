@@ -96,14 +96,6 @@ public:
         return key.state.extended_dynamic_state != 0;
     }
 
-    /// Conservative per-attachment write mask for store-op decisions (Scheduler::EndRenderPass):
-    /// bit k (0..7) = colour attachment k can receive a fragment write, bit 8 = depth can be
-    /// written, bit 9 = stencil can be written. "Conservative" means uncertainty resolves toward
-    /// "written": a false positive only costs a store op that could have been elided, while a
-    /// false negative would silently drop a real write (STORE_OP_NONE discards it). Dynamic
-    /// colour-write-enable state is not tracked, so pipelines using it always report their
-    /// attachments as writable.
-    [[nodiscard]] u16 AttachmentWriteMask() const noexcept;
     GraphicsPipeline& operator=(GraphicsPipeline&&) noexcept = delete;
     GraphicsPipeline(GraphicsPipeline&&) noexcept = delete;
 
@@ -175,8 +167,6 @@ private:
     template <typename Spec>
     bool ConfigureImpl(bool is_indexed);
 
-    [[nodiscard]] u16 ComputeAttachmentWriteMask() const noexcept;
-
     void ConfigureDraw(const RescalingPushConstant& rescaling,
                        const RenderAreaPushConstant& render_are);
 
@@ -187,8 +177,6 @@ private:
     void Validate();
 
     const GraphicsPipelineCacheKey key;
-    // Precomputed once in the constructor: a pure function of the immutable `key`.
-    u16 attachment_write_mask_{};
     Tegra::Engines::Maxwell3D* maxwell3d;
     Tegra::MemoryManager* gpu_memory;
     const Device& device;
