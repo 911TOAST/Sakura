@@ -142,7 +142,35 @@ void TextureCache<P>::RunGarbageCollector() {
         ticks_to_destroy = aggressive_mode ? 10ULL : high_priority_mode ? 25ULL : 50ULL;
         num_iterations = aggressive_mode ? 40 : (high_priority_mode ? 20 : 10);
     };
-    const auto Cleanup = [this, &num_iterations, &high_priority_mode, &aggressive_mode](ImageId image_id) {
+    // Eviction downloads are recorded into the command stream; the CPU only reads the staging
+    // maps in SwizzleImage. Batch up to 4 images per runtime.Finish() (full submit + wait,
+    // which on a tiler also flushes tile writeback of prior passes) instead of one wait per
+    // image — the same structure the flush-path DownloadMemory drain already uses. Copies are
+    // recorded in LRU order and drained in order, and each image's copies touch only its own
+    // staging range, so ordering is unchanged.
+    struct PendingEviction {
+        using StagingRef = decltype(runtime.DownloadStagingBuffer(0));
+        using CopiesList =
+            decltype(FixSmallVectorADL(FullDownloadCopies(std::declval<const ImageInfo&>())));
+        StagingRef map;
+        CopiesList copies;
+        GPUVAddr gpu_addr;
+        ImageInfo info;
+    };
+    boost::container::small_vector<PendingEviction, 4> evict_pending;
+    const auto DrainEvictions = [this, &evict_pending]() {
+        if (evict_pending.empty()) {
+            return;
+        }
+        runtime.Finish();
+        for (const PendingEviction& entry : evict_pending) {
+            SwizzleImage(*gpu_memory, entry.gpu_addr, entry.info, entry.copies,
+                         entry.map.mapped_span, swizzle_data_buffer);
+        }
+        evict_pending.clear();
+    };
+    const auto Cleanup = [this, &num_iterations, &high_priority_mode, &aggressive_mode,
+                          &evict_pending, &DrainEvictions](ImageId image_id) {
         if (num_iterations == 0) {
             return true;
         }
@@ -169,8 +197,11 @@ void TextureCache<P>::RunGarbageCollector() {
             auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
             const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
             image.DownloadMemory(map, copies);
-            runtime.Finish();
-            SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, map.mapped_span, swizzle_data_buffer);
+            evict_pending.push_back(
+                PendingEviction{map, std::move(copies), image.gpu_addr, image.info});
+            if (evict_pending.size() >= 4) {
+                DrainEvictions();
+            }
         }
         if (True(image.flags & ImageFlagBits::Tracked)) {
             UntrackImage(image, image_id);
@@ -192,6 +223,7 @@ void TextureCache<P>::RunGarbageCollector() {
         Configure(true);
         lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
     }
+    DrainEvictions();
 }
 
 template <class P>
@@ -202,6 +234,26 @@ void TextureCache<P>::TickFrame() {
     }
     if (total_used_memory > minimum_memory) {
         RunGarbageCollector();
+    }
+    // Periodically return the swizzle/unswizzle scratch buffers to their initial capacity.
+    // They grow to the largest texture ever uploaded (tens of MiB on scaled titles) and
+    // would otherwise keep that high-water mark resident for the whole session, even if
+    // that peak came from a single cutscene or menu texture. Shrinking is safe here: this
+    // runs between frames on the GPU thread, no upload/download span is alive, and the
+    // async-decode scratch is only touched while its slot is free.
+    if (++scratch_shrink_tick >= 120) {
+        scratch_shrink_tick = 0;
+        if (async_decode_scratch_free.load(std::memory_order_acquire)) {
+            if (async_decode_scratch.capacity() > 32_MiB) {
+                async_decode_scratch.shrink_destructive(1_MiB);
+            }
+        }
+        if (swizzle_data_buffer.capacity() > 32_MiB) {
+            swizzle_data_buffer.shrink_destructive(8_MiB);
+        }
+        if (unswizzle_data_buffer.capacity() > 32_MiB) {
+            unswizzle_data_buffer.shrink_destructive(1_MiB);
+        }
     }
     sentenced_images.Tick();
     sentenced_framebuffers.Tick();
@@ -982,7 +1034,10 @@ bool TextureCache<P>::BlitImage(const Tegra::Engines::Fermi2D::Surface& dst,
     const std::optional src_base = src_image.TryFindBase(src.Address());
     const SubresourceRange src_range{.base = src_base.value(), .extent = {1, 1}};
     const ImageViewInfo src_view_info(ImageViewType::e2D, images.src_format, src_range);
-    const auto [src_framebuffer_id, src_view_id] = RenderTargetFromImage(src_id, src_view_info);
+    // Only the view is needed here; the source framebuffer exists solely for the OpenGL
+    // FRAMEBUFFER_BLITS path, and building it costs a framebuffer-map lookup per blit.
+    [[maybe_unused]] const ImageViewId src_view_id =
+        FindOrEmplaceImageView(src_id, src_view_info);
     const auto [src_samples_x, src_samples_y] = SamplesLog2(src_image.info.num_samples);
     Region2D src_region{
         Offset2D{.x = copy.src_x0 >> src_samples_x, .y = copy.src_y0 >> src_samples_y},
@@ -1005,10 +1060,13 @@ bool TextureCache<P>::BlitImage(const Tegra::Engines::Fermi2D::Surface& dst,
         scale_region(dst_region);
     }
 
-    // Always call this after src_framebuffer_id was queried, as the address might be invalidated.
+    // Always call this after the source view was queried, as the address might be invalidated.
     Framebuffer* const dst_framebuffer = &slot_framebuffers[dst_framebuffer_id];
     if constexpr (FRAMEBUFFER_BLITS) {
-        // OpenGL blits from framebuffers, not images
+        // OpenGL blits from framebuffers, not images. The source framebuffer only exists
+        // for this branch; on Vulkan building it costs a framebuffer-map lookup per blit.
+        [[maybe_unused]] const auto [src_framebuffer_id, src_blit_view_id] =
+            RenderTargetFromImage(src_id, src_view_info);
         Framebuffer* const src_framebuffer = &slot_framebuffers[src_framebuffer_id];
         runtime.BlitFramebuffer(dst_framebuffer, src_framebuffer, dst_region, src_region,
                                 copy.filter, copy.operation);
@@ -1670,6 +1728,13 @@ void TextureCache<P>::TickAsyncDecode() {
     auto i = async_decodes.begin();
     while (i != async_decodes.end()) {
         auto* async_decode = i->get();
+        // Wait-free peek first: `complete` is atomic and set exactly once (never reset) by
+        // the decode worker, so this avoids a mutex round-trip per pending entry per frame
+        // while a decode is in flight. The lock is still taken on the complete path.
+        if (!async_decode->complete.load(std::memory_order_acquire)) {
+            ++i;
+            continue;
+        }
         std::unique_lock lock{async_decode->mutex};
         if (!async_decode->complete) {
             ++i;

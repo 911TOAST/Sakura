@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <iterator>
 
 #include "common/make_unique_for_overwrite.h"
@@ -76,6 +77,17 @@ public:
             buffer = Common::make_unique_for_overwrite<T[]>(buffer_capacity);
         }
         last_requested_size = size;
+    }
+
+    /// This will shrink the buffer's allocation to exactly `size` if it is currently larger.
+    /// The previously held data is destroyed. The buffer must not be aliased by any in-flight
+    /// work when this is called.
+    void shrink_destructive(size_type size) {
+        if (size < buffer_capacity) {
+            buffer_capacity = size;
+            buffer = Common::make_unique_for_overwrite<T[]>(buffer_capacity);
+        }
+        last_requested_size = std::min(last_requested_size, size);
     }
 
     [[nodiscard]] pointer data() noexcept {

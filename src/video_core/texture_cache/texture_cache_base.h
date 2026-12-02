@@ -543,6 +543,7 @@ private:
 
     u64 modification_tick = 0;
     u64 frame_tick = 0;
+    u32 scratch_shrink_tick = 0;
     u64 last_sampler_gc_frame = (std::numeric_limits<u64>::max)();
 
     Common::ThreadWorker texture_decode_worker{1, "TextureDecoder"};

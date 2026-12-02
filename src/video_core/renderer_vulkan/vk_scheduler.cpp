@@ -14,6 +14,7 @@
 #include <utility>
 
 #include <fmt/format.h>
+#include <boost/container/small_vector.hpp>
 
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 
@@ -371,14 +372,16 @@ bool Scheduler::RequestRenderpassClear(const Framebuffer* framebuffer,
     ++render_pass_serial;
     stats.pass_begins.fetch_add(1, std::memory_order_relaxed);
 
-    std::array<VkClearValue, 9> values{};
-    const size_t count = std::min<size_t>(clear_values.size(), values.size());
-    for (size_t index = 0; index < count; ++index) {
-        values[index] = clear_values[index];
-    }
+    // Capture only the entries that will be used; the previous fixed 9-entry array copied
+    // 144 bytes into the chunk per clear pass even for a single-attachment clear.
+    boost::container::small_vector<VkClearValue, 4> values(
+        clear_values.begin(), clear_values.begin() +
+                                  static_cast<ptrdiff_t>(
+                                      std::min<size_t>(clear_values.size(), 9)));
 
-    Record([slot = current_pass_slot, framebuffer_handle, render_area, values,
-            count](vk::CommandBuffer cmdbuf) {
+    Record([slot = current_pass_slot, framebuffer_handle, render_area,
+            values = std::move(values)](vk::CommandBuffer cmdbuf) {
+        const size_t count = values.size();
         const VkRenderPassBeginInfo renderpass_bi{
             .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
             .pNext = nullptr,

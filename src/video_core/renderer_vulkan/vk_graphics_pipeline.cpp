@@ -297,6 +297,9 @@ GraphicsPipeline::GraphicsPipeline(
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
+    // The write mask is a pure function of the immutable pipeline key; compute it once here
+    // instead of on every UpdateGraphicsPipeline call (which runs per ConfigureDraw).
+    attachment_write_mask_ = ComputeAttachmentWriteMask();
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info* const info{infos[stage]};
         if (!info) {
@@ -364,6 +367,10 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
 }
 
 u16 GraphicsPipeline::AttachmentWriteMask() const noexcept {
+    return attachment_write_mask_;
+}
+
+u16 GraphicsPipeline::ComputeAttachmentWriteMask() const noexcept {
     using Op = Maxwell::StencilOp::Op;
     const FixedPipelineState& state = key.state;
     if (!state.dynamic_state.rasterize_enable) {

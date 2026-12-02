@@ -1844,14 +1844,16 @@ void PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& fi
     std::vector<char> cache_data;
     if (pipeline_cache) {
         pipeline_cache.Read(&cache_size, nullptr);
+        // Check the cap before allocating: the driver cache grows monotonically during a
+        // session, and allocating the whole blob just to discard it can spike RSS.
+        if (cache_size > max_size) {
+            LOG_WARNING(Render_Vulkan,
+                        "Skipping Vulkan driver pipeline cache {}: {} bytes exceeds the {} byte limit",
+                        Common::FS::PathToUTF8String(filename), cache_size, max_size);
+            return;
+        }
         cache_data.resize(cache_size);
         pipeline_cache.Read(&cache_size, cache_data.data());
-    }
-    if (cache_size > max_size) {
-        LOG_WARNING(Render_Vulkan,
-                    "Skipping Vulkan driver pipeline cache {}: {} bytes exceeds the {} byte limit",
-                    Common::FS::PathToUTF8String(filename), cache_size, max_size);
-        return;
     }
 
     const std::filesystem::path tmp{filename.string() + ".tmp"};
@@ -1983,7 +1985,12 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
         LOG_INFO(Render_Vulkan, "Loaded Vulkan driver pipeline cache: {}",
                  Common::FS::PathToUTF8String(filename));
 
-        return create_pipeline_cache(cache_size, cache_data.data());
+        // vkCreatePipelineCache copies the initial data, so release the heap blob eagerly
+        // instead of holding it until function exit.
+        vk::PipelineCache cache = create_pipeline_cache(cache_size, cache_data.data());
+        cache_data.clear();
+        cache_data.shrink_to_fit();
+        return cache;
 
     } catch (const std::ios_base::failure& e) {
         LOG_ERROR(Common_Filesystem, "{}", e.what());

@@ -29,6 +29,10 @@ public:
 private:
     ankerl::unordered_dense::map<s32, std::shared_ptr<ChannelState>> channels;
     std::mutex scheduling_guard;
+    // Last-push fast path (GPU thread only). Entries are never erased, so the raw
+    // pointer stays valid for the scheduler's lifetime.
+    s32 last_channel_id = -1;
+    ChannelState* last_channel_state = nullptr;
 };
 
 } // namespace Control

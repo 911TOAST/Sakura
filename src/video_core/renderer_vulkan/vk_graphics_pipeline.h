@@ -175,6 +175,8 @@ private:
     template <typename Spec>
     bool ConfigureImpl(bool is_indexed);
 
+    [[nodiscard]] u16 ComputeAttachmentWriteMask() const noexcept;
+
     void ConfigureDraw(const RescalingPushConstant& rescaling,
                        const RenderAreaPushConstant& render_are);
 
@@ -185,6 +187,8 @@ private:
     void Validate();
 
     const GraphicsPipelineCacheKey key;
+    // Precomputed once in the constructor: a pure function of the immutable `key`.
+    u16 attachment_write_mask_{};
     Tegra::Engines::Maxwell3D* maxwell3d;
     Tegra::MemoryManager* gpu_memory;
     const Device& device;

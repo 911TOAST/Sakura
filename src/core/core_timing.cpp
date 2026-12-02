@@ -249,8 +249,23 @@ u64 CoreTiming::GetGPUTicks() const {
 }
 
 std::optional<s64> CoreTiming::Advance() {
-    std::scoped_lock lock{advance_lock, basic_lock};
+    // basic_lock alone serialises all queue mutation. advance_lock exists only to make
+    // UnscheduleEvent(Wait)/ClearPendingEvents wait until an in-flight callback finishes;
+    // when no work is due (the common case — the timer was woken by a future deadline) no
+    // callback can run, so skip it and pay one uncontended lock instead of two.
+    // unique_lock because the callback loop below unlocks/relocks it around callbacks.
+    std::unique_lock lock{basic_lock};
     global_timer = GetGlobalTimeNs().count();
+
+    if (event_queue.empty() || event_queue.top().time > global_timer) {
+        if (event_queue.empty()) {
+            return std::nullopt;
+        }
+        return event_queue.top().time;
+    }
+
+    // Callbacks are about to run: hold advance_lock across the loop, as before.
+    std::scoped_lock advance{advance_lock};
 
     while (!event_queue.empty() && event_queue.top().time <= global_timer) {
         const Event& evt = event_queue.top();
