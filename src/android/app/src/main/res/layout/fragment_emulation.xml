@@ -100,18 +100,18 @@
                         android:textSize="13sp" />
 
                     <!-- M3 Expressive wavy loader: track height is configurable per surface. -->
-                    <org.yuzu.yuzu_emu.views.WavyProgressIndicator
+                    <com.google.android.material.progressindicator.LinearProgressIndicator style="@style/Widget.Material3Expressive.LinearProgressIndicator.Wavy"
                         android:id="@+id/loading_progress_indicator"
                         android:layout_width="208dp"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="18dp"
                         android:contentDescription="@string/loading"
-                        app:wavyIndeterminate="true"
-                        app:wavyIndicatorColor="?attr/colorPrimary"
-                        app:wavyTrackColor="?attr/colorSurfaceContainerHighest"
-                        app:wavyTrackThickness="8dp"
-                        app:wavyWaveAmplitude="4dp"
-                        app:wavyWaveLength="34dp" />
+                        android:indeterminate="true"
+                        app:indicatorColor="?attr/colorPrimary"
+                        app:trackColor="?attr/colorSurfaceContainerHighest"
+                        app:trackThickness="8dp"
+                        app:waveAmplitude="4dp"
+                        app:wavelength="34dp" />
 
                     <!-- Rotating joke tip while the game boots. -->
                     <com.google.android.material.textview.MaterialTextView
@@ -290,18 +290,18 @@
                     android:textColor="?attr/colorPrimary"
                     android:textSize="13sp" />
 
-                <org.yuzu.yuzu_emu.views.WavyProgressIndicator
+                <com.google.android.material.progressindicator.LinearProgressIndicator style="@style/Widget.Material3Expressive.LinearProgressIndicator.Wavy"
                     android:id="@+id/freeze_progress_indicator"
                     android:layout_width="208dp"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
                     android:contentDescription="@string/freeze_title"
-                    app:wavyIndeterminate="true"
-                    app:wavyIndicatorColor="?attr/colorPrimary"
-                    app:wavyTrackColor="?attr/colorSurfaceContainerHighest"
-                    app:wavyTrackThickness="8dp"
-                    app:wavyWaveAmplitude="4dp"
-                    app:wavyWaveLength="34dp" />
+                    android:indeterminate="true"
+                    app:indicatorColor="?attr/colorPrimary"
+                    app:trackColor="?attr/colorSurfaceContainerHighest"
+                    app:trackThickness="8dp"
+                    app:waveAmplitude="4dp"
+                    app:wavelength="34dp" />
 
             </LinearLayout>
 

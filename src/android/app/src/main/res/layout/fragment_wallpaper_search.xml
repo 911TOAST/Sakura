@@ -60,16 +60,16 @@
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:textAppearance="?attr/textAppearanceBodyMedium" android:accessibilityLiveRegion="polite"
             android:textColor="?attr/colorOnSurfaceVariant" />
-        <org.yuzu.yuzu_emu.views.WavyProgressIndicator android:id="@+id/wallpaper_search_progress"
+        <com.google.android.material.progressindicator.LinearProgressIndicator style="@style/Widget.Material3Expressive.LinearProgressIndicator.Wavy" android:id="@+id/wallpaper_search_progress"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:contentDescription="@string/wallpaper_loading"
             android:visibility="gone"
-            app:wavyIndeterminate="true"
-            app:wavyIndicatorColor="?attr/colorPrimary"
-            app:wavyTrackColor="?attr/colorSurfaceContainerHighest"
-            app:wavyTrackThickness="6dp"
-            app:wavyWaveAmplitude="3dp"
-            app:wavyWaveLength="30dp" />
+            android:indeterminate="true"
+            app:indicatorColor="?attr/colorPrimary"
+            app:trackColor="?attr/colorSurfaceContainerHighest"
+            app:trackThickness="6dp"
+            app:waveAmplitude="3dp"
+            app:wavelength="30dp" />
         <com.google.android.material.button.MaterialButton android:id="@+id/wallpaper_search_more"
             style="@style/SuyuButton.Tonal" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:text="@string/wallpaper_more" android:visibility="gone" />

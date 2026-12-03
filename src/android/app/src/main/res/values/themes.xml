@@ -16,7 +16,7 @@
         <item name="android:colorBackground">@android:color/black</item>
     </style>
 
-    <style name="Theme.Yuzu.Main" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.Yuzu.Main" parent="Theme.Material3Expressive.DayNight.NoActionBar">
         <!-- MaterialAlertDialogBuilder checks this marker even when the base is Material3. -->
         <item name="isMaterialTheme">true</item>
         <item name="colorPrimary">@color/suyu_primary</item>
@@ -97,7 +97,7 @@
         <item name="popupMenuStyle">@style/YuzuPopupMenu</item>
     </style>
 
-    <style name="Theme.suyu.Main" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.suyu.Main" parent="Theme.Material3Expressive.DayNight.NoActionBar">
         <item name="isMaterialTheme">true</item>
         <!-- Primary colors -->
         <item name="colorPrimary">@color/suyu_primary</item>
