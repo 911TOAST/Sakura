@@ -314,7 +314,7 @@ void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setString(JNIEnv* env, jobject o
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getIsRuntimeModifiable(JNIEnv* env, jobject obj,
                                                                            jstring jkey) {
-    auto setting = getSetting<std::string>(env, jkey);
+    auto setting = getBasicSetting(env, jkey);
     if (setting != nullptr) {
         return setting->RuntimeModifiable();
     }
@@ -323,7 +323,7 @@ jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getIsRuntimeModifiable(JNIEn
 
 jstring Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getPairedSettingKey(JNIEnv* env, jobject obj,
                                                                        jstring jkey) {
-    auto setting = getSetting<std::string>(env, jkey);
+    auto setting = getBasicSetting(env, jkey);
     if (setting == nullptr) {
         return Common::Android::ToJString(env, "");
     }
@@ -336,7 +336,7 @@ jstring Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getPairedSettingKey(JNIEnv* e
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getIsSwitchable(JNIEnv* env, jobject obj,
                                                                     jstring jkey) {
-    auto setting = getSetting<std::string>(env, jkey);
+    auto setting = getBasicSetting(env, jkey);
     if (setting != nullptr) {
         return setting->Switchable();
     }
@@ -345,7 +345,7 @@ jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getIsSwitchable(JNIEnv* env,
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_usingGlobal(JNIEnv* env, jobject obj,
                                                                 jstring jkey) {
-    auto setting = getSetting<std::string>(env, jkey);
+    auto setting = getBasicSetting(env, jkey);
     if (setting != nullptr) {
         return setting->UsingGlobal();
     }
@@ -354,7 +354,7 @@ jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_usingGlobal(JNIEnv* env, job
 
 void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setGlobal(JNIEnv* env, jobject obj, jstring jkey,
                                                           jboolean global) {
-    auto setting = getSetting<std::string>(env, jkey);
+    auto setting = getBasicSetting(env, jkey);
     if (setting != nullptr) {
         setting->SetGlobal(static_cast<bool>(global));
     }
@@ -362,7 +362,7 @@ void Java_org_yuzu_yuzu_1emu_utils_NativeConfig_setGlobal(JNIEnv* env, jobject o
 
 jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getIsSaveable(JNIEnv* env, jobject obj,
                                                                   jstring jkey) {
-    auto setting = getSetting<std::string>(env, jkey);
+    auto setting = getBasicSetting(env, jkey);
     if (setting != nullptr) {
         return setting->Save();
     }
@@ -371,7 +371,15 @@ jboolean Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getIsSaveable(JNIEnv* env, j
 
 jstring Java_org_yuzu_yuzu_1emu_utils_NativeConfig_getDefaultToString(JNIEnv* env, jobject obj,
                                                                       jstring jkey) {
-    auto setting = getSetting<std::string>(env, jkey);
+    // Kotlin calls this for settings of every type (BooleanSetting, ByteSetting, IntSetting,
+    // LongSetting, ShortSetting, StringSetting all read their default through it). The old
+    // getSetting<std::string> here static_cast every BasicSetting* to Setting<std::string>*,
+    // which is type confusion for the non-string settings: with -fwhole-program-vtables LTO the
+    // DefaultToString call devirtualizes to the std::string version and memcpy's the "default"
+    // out of a bool/int field, which crashes with SIGSEGV the first time any settings screen
+    // reads a defaultValue. Going through BasicSetting* keeps the virtual dispatch on the real
+    // dynamic type, so each Setting<T> prints its own default.
+    auto setting = getBasicSetting(env, jkey);
     if (setting != nullptr) {
         return Common::Android::ToJString(env, setting->DefaultToString());
     }
