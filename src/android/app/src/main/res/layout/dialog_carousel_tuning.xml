@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright 2026 suyu Emulator Project -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Carousel tuning: exposes the preferences CarouselRecyclerView already consumes. Values are
+     saved by the host dialog's Save button, not live. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/spacing_large"
+        android:paddingEnd="@dimen/spacing_large"
+        android:paddingTop="@dimen/spacing_medlarge">
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/text_card_size_label"
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/carousel_card_size" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/slider_card_size"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="5"
+            android:valueFrom="50"
+            android:valueTo="100" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/text_overlap_label"
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/carousel_overlap" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/slider_overlap"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="1"
+            android:valueFrom="0"
+            android:valueTo="50" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/text_border_scale_label"
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/carousel_border_scale" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/slider_border_scale"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="5"
+            android:valueFrom="0"
+            android:valueTo="100" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/text_border_alpha_label"
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/carousel_border_alpha" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/slider_border_alpha"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="5"
+            android:valueFrom="0"
+            android:valueTo="100" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/text_fling_label"
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/carousel_fling_strength" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/slider_fling"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="1"
+            android:valueFrom="1"
+            android:valueTo="5" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/text_max_fling_label"
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/carousel_max_fling" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/slider_max_fling"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="@dimen/spacing_large"
+            android:stepSize="1"
+            android:valueFrom="1"
+            android:valueTo="10" />
+
+    </LinearLayout>
+</ScrollView>

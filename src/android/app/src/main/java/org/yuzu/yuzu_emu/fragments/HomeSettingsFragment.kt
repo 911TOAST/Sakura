@@ -29,6 +29,12 @@ import androidx.navigation.findNavController
 import androidx.navigation.fragment.findNavController
 import androidx.recyclerview.widget.GridLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textview.MaterialTextView
+import androidx.preference.PreferenceManager
+import org.yuzu.yuzu_emu.databinding.DialogCarouselTuningBinding
+import org.yuzu.yuzu_emu.databinding.DialogLibraryCustomizationBinding
+import org.yuzu.yuzu_emu.views.CarouselRecyclerView
+import org.yuzu.yuzu_emu.utils.LibraryAppearance
 import org.yuzu.yuzu_emu.HomeNavigationDirections
 import org.yuzu.yuzu_emu.NativeLibrary
 import org.yuzu.yuzu_emu.R
@@ -113,6 +119,24 @@ class HomeSettingsFragment : Fragment() {
                     R.string.library_hide_titles_description,
                     R.drawable.ic_m3_view_agenda,
                     { toggleGameTitles() }
+                )
+            )
+            // Deep customization of the library front end: corners, artwork shape, sorting extras.
+            add(
+                HomeSetting(
+                    R.string.library_customization_title,
+                    R.string.library_customization_description,
+                    R.drawable.ic_m3_tune,
+                    { showLibraryCustomizationDialog() }
+                )
+            )
+            // Exposes the carousel preferences the view already consumes.
+            add(
+                HomeSetting(
+                    R.string.carousel_tuning_title,
+                    R.string.carousel_tuning_description,
+                    R.drawable.ic_m3_view_carousel,
+                    { showCarouselTuningDialog() }
                 )
             )
             add(
@@ -434,6 +458,155 @@ class HomeSettingsFragment : Fragment() {
             if (hideTitles) R.string.library_titles_hidden else R.string.library_titles_shown,
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    /** Library appearance: corner radius, artwork shape and sorting extras, saved on Save. */
+    private fun showLibraryCustomizationDialog() {
+        val binding = DialogLibraryCustomizationBinding.inflate(layoutInflater)
+
+        val corner = LibraryAppearance.cardCornerDp(requireContext())
+        binding.sliderCorner.value = corner.coerceIn(
+            binding.sliderCorner.valueFrom,
+            binding.sliderCorner.valueTo
+        )
+        binding.textCornerLabel.text = if (corner == 0) {
+            getString(R.string.library_card_corner_follow)
+        } else {
+            "${getString(R.string.library_card_corner)} — ${corner}dp"
+        }
+        binding.sliderCorner.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser) return@addOnChangeListener
+            val dp = value.toInt()
+            binding.textCornerLabel.text = if (dp == 0) {
+                getString(R.string.library_card_corner_follow)
+            } else {
+                "${getString(R.string.library_card_corner)} — ${dp}dp"
+            }
+        }
+
+        when (LibraryAppearance.artworkAspect(requireContext())) {
+            1 -> binding.radioAspectSquare.isChecked = true
+            2 -> binding.radioAspectLandscape.isChecked = true
+            3 -> binding.radioAspectPoster.isChecked = true
+            else -> binding.radioAspectDefault.isChecked = true
+        }
+
+        binding.switchFavoritesFirst.isChecked = LibraryAppearance.favoritesFirst(requireContext())
+        binding.switchHidePlayed.isChecked = LibraryAppearance.hidePlayed(requireContext())
+
+        SakuraDialogs.builder(requireContext())
+            .setTitle(R.string.library_customization_title)
+            .setView(binding.root)
+            .setPositiveButton(R.string.save) { _, _ ->
+                val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+                preferences.edit {
+                    putInt(LibraryAppearance.PREF_CARD_CORNER_DP, binding.sliderCorner.value.toInt())
+                    putInt(
+                        LibraryAppearance.PREF_ARTWORK_ASPECT,
+                        when {
+                            binding.radioAspectSquare.isChecked -> 1
+                            binding.radioAspectLandscape.isChecked -> 2
+                            binding.radioAspectPoster.isChecked -> 3
+                            else -> 0
+                        }
+                    )
+                    putBoolean(LibraryAppearance.PREF_FAVORITES_FIRST, binding.switchFavoritesFirst.isChecked)
+                    putBoolean(LibraryAppearance.PREF_HIDE_PLAYED, binding.switchHidePlayed.isChecked)
+                }
+                LibraryAppearance.bumpLibraryEpoch(requireContext())
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** Carousel tuning: writes the same keys CarouselRecyclerView reads, saved on Save. */
+    private fun showCarouselTuningDialog() {
+        val binding = DialogCarouselTuningBinding.inflate(layoutInflater)
+        val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+        val res = requireContext().resources
+
+        fun label(text: MaterialTextView, format: String, value: Int) {
+            text.text = String.format(format, value)
+        }
+
+        val cardSize = preferences.getFloat(
+            CarouselRecyclerView.CAROUSEL_CARD_SIZE_FACTOR,
+            res.getFraction(R.fraction.carousel_card_size_factor, 1, 1)
+        )
+        binding.sliderCardSize.value = (cardSize * 100f).coerceIn(50f, 100f)
+        binding.sliderCardSize.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) label(
+                binding.textCardSizeLabel,
+                getString(R.string.carousel_card_size) + " — %d%%",
+                value.toInt()
+            )
+        }
+
+        val overlap = preferences.getFloat(
+            CarouselRecyclerView.CAROUSEL_OVERLAP_FACTOR,
+            res.getFraction(R.fraction.carousel_overlap_factor, 1, 1)
+        )
+        binding.sliderOverlap.value = (overlap * 100f).coerceIn(0f, 50f)
+        binding.sliderOverlap.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) label(
+                binding.textOverlapLabel,
+                getString(R.string.carousel_overlap) + " — %d%%",
+                value.toInt()
+            )
+        }
+
+        val borderScale = preferences.getFloat(
+            CarouselRecyclerView.CAROUSEL_BORDERCARDS_SCALE,
+            res.getFraction(R.fraction.carousel_bordercards_scale, 1, 1)
+        )
+        binding.sliderBorderScale.value = (borderScale * 100f).coerceIn(0f, 100f)
+
+        val borderAlpha = preferences.getFloat(
+            CarouselRecyclerView.CAROUSEL_BORDERCARDS_ALPHA,
+            res.getFraction(R.fraction.carousel_bordercards_alpha, 1, 1)
+        )
+        binding.sliderBorderAlpha.value = (borderAlpha * 100f).coerceIn(0f, 100f)
+
+        val fling = preferences.getFloat(
+            CarouselRecyclerView.CAROUSEL_FLING_MULTIPLIER,
+            res.getFraction(R.fraction.carousel_fling_multiplier, 1, 1)
+        )
+        binding.sliderFling.value = fling.coerceIn(1f, 5f)
+
+        val maxFling = preferences.getInt(
+            CarouselRecyclerView.CAROUSEL_MAX_FLING_COUNT,
+            res.getInteger(R.integer.carousel_max_fling_count)
+        )
+        binding.sliderMaxFling.value = maxFling.coerceIn(1, 10).toFloat()
+
+        SakuraDialogs.builder(requireContext())
+            .setTitle(R.string.carousel_tuning_title)
+            .setView(binding.root)
+            .setPositiveButton(R.string.save) { _, _ ->
+                preferences.edit {
+                    putFloat(
+                        CarouselRecyclerView.CAROUSEL_CARD_SIZE_FACTOR,
+                        binding.sliderCardSize.value / 100f
+                    )
+                    putFloat(
+                        CarouselRecyclerView.CAROUSEL_OVERLAP_FACTOR,
+                        binding.sliderOverlap.value / 100f
+                    )
+                    putFloat(
+                        CarouselRecyclerView.CAROUSEL_BORDERCARDS_SCALE,
+                        binding.sliderBorderScale.value / 100f
+                    )
+                    putFloat(
+                        CarouselRecyclerView.CAROUSEL_BORDERCARDS_ALPHA,
+                        binding.sliderBorderAlpha.value / 100f
+                    )
+                    putFloat(CarouselRecyclerView.CAROUSEL_FLING_MULTIPLIER, binding.sliderFling.value)
+                    putInt(CarouselRecyclerView.CAROUSEL_MAX_FLING_COUNT, binding.sliderMaxFling.value.toInt())
+                }
+                LibraryAppearance.bumpCarouselEpoch(requireContext())
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun showPerformancePresetDialog() {

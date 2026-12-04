@@ -41,14 +41,14 @@ class CarouselRecyclerView @JvmOverloads constructor(
     private var scalingScrollListener: OnScrollListener? = null
 
     companion object {
-        private const val CAROUSEL_CARD_SIZE_FACTOR = "CarouselCardSizeMultiplier"
-        private const val CAROUSEL_BORDERCARDS_SCALE = "CarouselBorderCardsScale"
-        private const val CAROUSEL_BORDERCARDS_ALPHA = "CarouselBorderCardsAlpha"
-        private const val CAROUSEL_OVERLAP_FACTOR = "CarouselOverlapFactor"
-        private const val CAROUSEL_MAX_FLING_COUNT = "CarouselMaxFlingCount"
-        private const val CAROUSEL_FLING_MULTIPLIER = "CarouselFlingMultiplier"
-        private const val CAROUSEL_CARDS_SCALING_SHAPE = "CarouselCardsScalingShape"
-        private const val CAROUSEL_CARDS_ALPHA_SHAPE = "CarouselCardsAlphaShape"
+        const val CAROUSEL_CARD_SIZE_FACTOR = "CarouselCardSizeMultiplier"
+        const val CAROUSEL_BORDERCARDS_SCALE = "CarouselBorderCardsScale"
+        const val CAROUSEL_BORDERCARDS_ALPHA = "CarouselBorderCardsAlpha"
+        const val CAROUSEL_OVERLAP_FACTOR = "CarouselOverlapFactor"
+        const val CAROUSEL_MAX_FLING_COUNT = "CarouselMaxFlingCount"
+        const val CAROUSEL_FLING_MULTIPLIER = "CarouselFlingMultiplier"
+        const val CAROUSEL_CARDS_SCALING_SHAPE = "CarouselCardsScalingShape"
+        const val CAROUSEL_CARDS_ALPHA_SHAPE = "CarouselCardsAlphaShape"
         const val CAROUSEL_LAST_SCROLL_POSITION = "CarouselLastScrollPosition"
         const val CAROUSEL_VIEW_TYPE_PORTRAIT = "GamesViewTypePortrait"
         const val CAROUSEL_VIEW_TYPE_LANDSCAPE = "GamesViewTypeLandscape"

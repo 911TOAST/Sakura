@@ -62,6 +62,7 @@ import kotlinx.coroutines.launch
 import org.yuzu.yuzu_emu.utils.ArtworkColors
 import org.yuzu.yuzu_emu.utils.BrandAnimation
 import org.yuzu.yuzu_emu.utils.LibraryBackgroundApplier
+import org.yuzu.yuzu_emu.utils.LibraryAppearance
 import org.yuzu.yuzu_emu.utils.UiLayout
 
 class GamesFragment : Fragment() {
@@ -93,6 +94,8 @@ class GamesFragment : Fragment() {
     /** Tracks the layout preset so a change made in Settings rebuilds the list on return. */
     private var appliedUiLayoutId: Int = -1
     private var appliedGameTileSizeStep: Int = Int.MIN_VALUE
+    private var appliedLibraryEpoch: Int = LibraryAppearance.libraryEpoch(YuzuApplication.appContext)
+    private var appliedCarouselEpoch: Int = LibraryAppearance.carouselEpoch(YuzuApplication.appContext)
 
     private val updateViewModel: UpdateViewModel by activityViewModels()
     private var lastKnownUpdate: NativeLibrary.UpdateResult? = null
@@ -275,7 +278,9 @@ class GamesFragment : Fragment() {
         ) { if (it) scrollToTop() }
 
         gamesViewModel.favTick.collect(viewLifecycleOwner) {
-            if (currentFilter == R.id.filter_favorites) {
+            if (currentFilter == R.id.filter_favorites ||
+                LibraryAppearance.favoritesFirst(requireContext())
+            ) {
                 filterAndSearch()
             }
         }
@@ -574,10 +579,25 @@ class GamesFragment : Fragment() {
             // A layout preset picked in Settings changes the list manager, not just colors.
             val layoutId = UiLayout.current(requireContext()).id
             val tileSizeStep = UiLayout.gameTileSizeStep(requireContext())
-            if (layoutId != appliedUiLayoutId || tileSizeStep != appliedGameTileSizeStep) {
+            val libraryEpoch = LibraryAppearance.libraryEpoch(requireContext())
+            val carouselEpoch = LibraryAppearance.carouselEpoch(requireContext())
+            val libraryChanged = libraryEpoch != appliedLibraryEpoch
+            val carouselChanged = carouselEpoch != appliedCarouselEpoch
+            appliedLibraryEpoch = libraryEpoch
+            appliedCarouselEpoch = carouselEpoch
+            if (layoutId != appliedUiLayoutId || tileSizeStep != appliedGameTileSizeStep || carouselChanged) {
                 appliedUiLayoutId = layoutId
                 appliedGameTileSizeStep = tileSizeStep
                 applyGridGamesBinding()
+                if (carouselChanged) {
+                    // Card size depends on the new factor; re-measure once laid out.
+                    binding.gridGames.doOnNextLayout {
+                        (binding.gridGames as? CarouselRecyclerView)?.notifyLaidOut(fallbackBottomInset)
+                    }
+                }
+            }
+            if (libraryChanged) {
+                filterAndSearch()
             }
             updateButtonsVisibility()
             updateEmptyState()
@@ -849,20 +869,33 @@ class GamesFragment : Fragment() {
 
     private fun filterAndSearch(baseList: List<Game> = gamesViewModel.games.value) {
         val recentCutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+        var working = baseList
+
+        // User customizations (Settings > Library customization), applied to every sort/filter.
+        if (LibraryAppearance.hidePlayed(requireContext())) {
+            working = working.filter {
+                preferences.getLong(it.keyLastPlayedTime, 0L) <= recentCutoff
+            }
+        }
+        if (LibraryAppearance.favoritesFirst(requireContext())) {
+            // Stable partition: favorites keep their relative order above the rest.
+            working = working.partition { FavStore.has(it.path) }.let { (favs, rest) -> favs + rest }
+        }
+
         val filteredList: List<Game> = when (currentFilter) {
-            R.id.alphabetical -> baseList.sortedBy { it.title }
+            R.id.alphabetical -> working.sortedBy { it.title }
             R.id.filter_recently_played -> {
-                baseList.filter {
+                working.filter {
                     preferences.getLong(it.keyLastPlayedTime, 0L) > recentCutoff
                 }.sortedByDescending { preferences.getLong(it.keyLastPlayedTime, 0L) }
             }
             R.id.filter_recently_added -> {
-                baseList.filter {
+                working.filter {
                     preferences.getLong(it.keyAddedToLibraryTime, 0L) > recentCutoff
                 }.sortedByDescending { preferences.getLong(it.keyAddedToLibraryTime, 0L) }
             }
-            R.id.filter_favorites -> baseList.filter { FavStore.has(it.path) }
-            else -> baseList
+            R.id.filter_favorites -> working.filter { FavStore.has(it.path) }
+            else -> working
         }
 
         val searchTerm = binding.searchText.text.toString().trim().lowercase(Locale.ROOT)

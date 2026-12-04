@@ -35,6 +35,7 @@ import org.yuzu.yuzu_emu.databinding.CardGameCinemaBinding
 import org.yuzu.yuzu_emu.model.Game
 import org.yuzu.yuzu_emu.model.GamesViewModel
 import org.yuzu.yuzu_emu.utils.GameIconUtils
+import org.yuzu.yuzu_emu.utils.LibraryAppearance
 import org.yuzu.yuzu_emu.utils.FavStore
 import org.yuzu.yuzu_emu.utils.SuyuMotion
 import org.yuzu.yuzu_emu.utils.UiLayout
@@ -81,6 +82,33 @@ class GameAdapter(private val activity: AppCompatActivity) :
      * (UiLayout.applyToCard rewrites the card radius at bind time). [topOnly] rounds only the top
      * corners for artwork that sits flush against the top of a card whose label is underneath.
      */
+    /**
+     * Applies the user's library customization to a card and returns the final radius: an
+     * optional corner override on top of the UiLayout preset, before the artwork is synced.
+     */
+    private fun applyLibraryAppearance(card: com.google.android.material.card.MaterialCardView): Float {
+        val overrideDp = LibraryAppearance.cardCornerDp(card.context)
+        if (overrideDp > 0) {
+            card.radius = overrideDp * card.resources.displayMetrics.density
+        }
+        return card.radius
+    }
+
+    /**
+     * Applies the user's artwork shape to a ratio-constrained artwork. [defaultRatio] is the
+     * view's own XML ratio, used when the customization is set to "per view".
+     */
+    private fun applyArtworkAspect(image: ShapeableImageView, defaultRatio: String) {
+        val ratio = when (LibraryAppearance.artworkAspect(image.context)) {
+            1 -> "1:1"
+            2 -> "3:2"
+            3 -> "2:3"
+            else -> defaultRatio
+        }
+        (image.layoutParams as? androidx.constraintlayout.widget.ConstraintLayout.LayoutParams)
+            ?.dimensionRatio = ratio
+    }
+
     private fun syncArtworkShape(image: ShapeableImageView, cardRadiusPx: Float, topOnly: Boolean) {
         val radius = cardRadiusPx.coerceAtLeast(0f)
         image.shapeAppearanceModel = ShapeAppearanceModel.builder().apply {
@@ -238,7 +266,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             UiLayout.current(listBinding.root.context).applyToCard(listBinding.cardGameList)
             syncArtworkShape(
                 listBinding.imageGameScreen,
-                listBinding.cardGameList.radius,
+                applyLibraryAppearance(listBinding.cardGameList),
                 topOnly = false
             )
             listBinding.imageGameScreen.contentDescription =
@@ -263,9 +291,10 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 if (BooleanSetting.HIDE_GAME_TITLES.getBoolean()) View.GONE else View.VISIBLE
 
             UiLayout.current(gridBinding.root.context).applyToCard(gridBinding.cardGameGrid)
+            applyArtworkAspect(gridBinding.imageGameScreen, defaultRatio = "1:1")
             syncArtworkShape(
                 gridBinding.imageGameScreen,
-                gridBinding.cardGameGrid.radius,
+                applyLibraryAppearance(gridBinding.cardGameGrid),
                 topOnly = true
             )
             gridBinding.imageGameScreen.contentDescription =
@@ -295,9 +324,10 @@ class GameAdapter(private val activity: AppCompatActivity) :
 
             UiLayout.current(gridCompactBinding.root.context)
                 .applyToCard(gridCompactBinding.cardGameGridCompact)
+            applyArtworkAspect(gridCompactBinding.imageGameScreenCompact, defaultRatio = "3:2")
             syncArtworkShape(
                 gridCompactBinding.imageGameScreenCompact,
-                gridCompactBinding.cardGameGridCompact.radius,
+                applyLibraryAppearance(gridCompactBinding.cardGameGridCompact),
                 topOnly = false
             )
             gridCompactBinding.imageGameScreenCompact.contentDescription =
@@ -325,7 +355,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             UiLayout.current(cinemaBinding.root.context).applyToCard(cinemaBinding.cardGameCinema)
             syncArtworkShape(
                 cinemaBinding.imageGameCinema,
-                cinemaBinding.cardGameCinema.radius,
+                applyLibraryAppearance(cinemaBinding.cardGameCinema),
                 topOnly = true
             )
             cinemaBinding.imageGameCinema.contentDescription =
@@ -349,7 +379,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 .applyToCard(showcaseBinding.cardGameLandscapeShowcase)
             syncArtworkShape(
                 showcaseBinding.imageGameLandscapeShowcase,
-                showcaseBinding.cardGameLandscapeShowcase.radius,
+                applyLibraryAppearance(showcaseBinding.cardGameLandscapeShowcase),
                 topOnly = true
             )
             showcaseBinding.cardGameLandscapeShowcase.setOnClickListener { onClick(model) }
@@ -372,7 +402,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             val innerPadding = (carouselBinding.root as? ViewGroup)?.getChildAt(0)?.paddingStart ?: 0
             syncArtworkShape(
                 carouselBinding.imageGameScreen,
-                carouselBinding.cardGameCarousel.radius - innerPadding,
+                applyLibraryAppearance(carouselBinding.cardGameCarousel) - innerPadding,
                 topOnly = false
             )
             carouselBinding.cardGameCarousel.setOnClickListener { onClick(model) }
