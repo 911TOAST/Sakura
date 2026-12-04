@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <span>
 #include <bc_decoder.h>
 
@@ -82,9 +83,32 @@ void DecompressBlocks(std::span<const u8> input, std::span<u8> output, BufferIma
     const u32 width = copy.image_extent.width;
     const u32 height = copy.image_extent.height * copy.image_subresource.num_layers;
     const u32 depth = copy.image_extent.depth;
+    if (width == 0 || height == 0 || depth == 0 || out_bpp == 0 || block_size == 0) {
+        // Degenerate copy: nothing safe to decompress, leave the output untouched.
+        return;
+    }
     const u32 block_width = (std::min)(width, BLOCK_SIZE);
     const u32 block_height = (std::min)(height, BLOCK_SIZE);
     const u32 pitch = width * out_bpp;
+    // Bounds-check the whole pass up front: a malformed or truncated guest copy must never
+    // walk past the staging buffer (OOM reads here showed up as GPU-thread SIGSEGVs).
+    const size_t input_needed =
+        static_cast<size_t>(depth) *
+        ((height + block_height - 1) / block_height) * copy.buffer_row_length * block_size /
+        block_width;
+    const size_t output_needed =
+        static_cast<size_t>(depth) * ((height + block_height - 1) / block_height) *
+        ((width + block_width - 1) / block_width) * block_width * out_bpp;
+    if (input.size() < input_needed || output.size() < output_needed) {
+        LOG_WARNING(HW_GPU,
+                    "BCn decode skipped: buffer too small (in {} < {}, out {} < {}) for format {}",
+                    input.size(), input_needed, output.size(), output_needed,
+                    static_cast<u32>(pixel_format));
+        // Zero the destination so a skipped decode cannot upload stale staging-buffer garbage
+        // as texture data downstream.
+        std::memset(output.data(), 0, output.size());
+        return;
+    }
     size_t input_offset = 0;
     size_t output_offset = 0;
     for (u32 slice = 0; slice < depth; ++slice) {

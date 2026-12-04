@@ -477,7 +477,11 @@ public:
     [[nodiscard]] bool IsRescaled() const noexcept;
 
     [[nodiscard]] VkImageView Handle(Shader::TextureType texture_type) const noexcept {
-        return *image_views[static_cast<size_t>(texture_type)];
+        // Slots can be deliberately empty (cube views over non-cube-compatible images, buffer
+        // views, null views on nullDescriptor devices). Never unwrap an empty optional: callers
+        // fall back to the null image view when handed VK_NULL_HANDLE.
+        const auto& view{image_views[static_cast<size_t>(texture_type)]};
+        return view ? *view : VK_NULL_HANDLE;
     }
 
     [[nodiscard]] VkImage ImageHandle() const noexcept {

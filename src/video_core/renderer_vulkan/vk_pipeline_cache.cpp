@@ -1490,6 +1490,9 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     const Shader::IR::Program* previous_stage{};
     Shader::Backend::Bindings binding;
     bool elided_geometry{false};
+    // Stores (including passthrough forwarding) of an elided geometry stage, kept visible to
+    // the stages that follow it (see the elide_geometry branch below).
+    Shader::VaryingState elided_stage_stores;
     for (size_t index = uses_vertex_a && uses_vertex_b ? 1 : 0; index < Maxwell::MaxShaderProgram;
          ++index) {
         const bool is_emulated_stage = layer_source_program != nullptr &&
@@ -1511,6 +1514,13 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
             LOG_INFO(Render_Vulkan,
                      "Eliding passthrough geometry shader (driver lacks geometry passthrough)");
             elided_geometry = true;
+            // The elided passthrough stage forwarded its inputs unchanged, so everything it
+            // stored (its passthrough mask) and read must stay visible to the next stage. OR it
+            // into the stores mask the following stage sees; otherwise the fragment emitter can
+            // drop inputs for varyings that no longer appear stored (normals, UVs, tangents,
+            // vertex colours) and PBR geometry renders black.
+            elided_stage_stores.mask |= programs[index].info.stores.mask |
+                                        programs[index].info.passthrough.mask;
             continue;
         }
 
@@ -1519,6 +1529,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         infos[stage_index] = &program.info;
 
         const auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
+        if (elided_stage_stores.mask.any()) {
+            // A passthrough geometry stage was elided before this stage: keep its forwarded
+            // varyings declared as stored so fragment inputs are not elided by the emitter.
+            runtime_info.previous_stage_stores.mask |= elided_stage_stores.mask;
+        }
         ConvertLegacyToGeneric(program, runtime_info);
         std::vector<u32>& code{stage_codes[stage_index]};
         const auto spv_t0{std::chrono::steady_clock::now()};

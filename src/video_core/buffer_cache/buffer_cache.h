@@ -904,6 +904,10 @@ void BufferCache<P>::BindHostDrawIndirectBuffers() {
         Buffer& buffer = slot_buffers[binding.buffer_id];
         TouchBuffer(buffer, binding.buffer_id);
         SynchronizeBuffer(buffer, binding.device_addr, binding.size);
+        // Record the pending GPU read of the indirect/count arguments. Without this the usage
+        // tracker never sees these ranges, so a direct/reordered upload can overwrite the
+        // buffer while an in-flight vkCmdDrawIndirect(Count) is still reading it.
+        buffer.MarkUsage(buffer.Offset(binding.device_addr), binding.size);
     };
     if (current_draw_indirect->include_count) {
         bind_buffer(channel_state->count_buffer_binding);

@@ -154,6 +154,13 @@ constexpr VkBorderColor ConvertBorderColor(const std::array<float, 4>& color) {
     if (!IsPixelFormatASTC(info.format) || UsesNativeAstc(device, info.format)) {
         return false;
     }
+    // CPU Assist never uses the GPU ASTC decode compute pass: the pass needs a STORAGE
+    // image, which Mali refuses to back with AFBC/AFRC compression, and it occupies the
+    // small GPU while the CPU decode workers are idle. Behavior is identical when the
+    // setting is off.
+    if (Settings::values.cpu_assist.GetValue()) {
+        return false;
+    }
     if (Settings::values.accelerate_astc.GetValue() != Settings::AstcDecodeMode::Gpu) {
         return false;
     }
@@ -1795,7 +1802,10 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
       runtime{&runtime_}, original_image(std::move(existing_image)),
       aspect_mask(ImageAspectMask(info_.format)) {
     if (IsPixelFormatASTC(info.format) && !UsesNativeAstc(runtime->device, info.format)) {
-        switch (Settings::values.accelerate_astc.GetValue()) {
+        // With CPU Assist on, decode on the CPU async workers instead of the GPU compute
+        // pass, exactly as if the user had picked the "CPU Async" decode mode.
+        switch (Settings::values.cpu_assist.GetValue() ? Settings::AstcDecodeMode::CpuAsynchronous
+                                                       : Settings::values.accelerate_astc.GetValue()) {
         case Settings::AstcDecodeMode::Gpu:
             if (WillUseAcceleratedAstcDecode(runtime->device, info)) {
                 flags |= VideoCommon::ImageFlagBits::AcceleratedUpload;
@@ -2258,6 +2268,12 @@ void Image::DownloadMemory(const StagingBufferRef& map, std::span<const BufferIm
 }
 
 VkImageView Image::StorageImageView(s32 level) noexcept {
+    // Null images have no backing member pointer and no storage views; guard the level index
+    // against callers that compute it from mip math.
+    if (!current_image || storage_image_views.empty()) {
+        return VK_NULL_HANDLE;
+    }
+    level = std::clamp(level, 0, static_cast<s32>(storage_image_views.size()) - 1);
     auto& view = storage_image_views[level];
     if (!view) {
         auto format_info =
@@ -2581,10 +2597,40 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageViewI
         render_target = Handle(Shader::TextureType::Color3D);
         break;
     case VideoCommon::ImageViewType::Cube:
-    case VideoCommon::ImageViewType::CubeArray:
-        create(TextureType::ColorCube, 6);
-        create(TextureType::ColorArrayCube, std::nullopt);
+    case VideoCommon::ImageViewType::CubeArray: {
+        // Cube views are only legal over an image that was created with
+        // VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT. MakeImageCreateInfo() sets that bit exactly when
+        // the image is a square 2D array with >= 6 layers on a driver without the known AMD
+        // breakage; mirror that predicate here. Creating a CUBE view over a non-cube-compatible
+        // image throws on most drivers and, on Mali, can hand back a view that samples zeros
+        // (black models). Fall back to flat 2D views so the draw keeps a valid descriptor.
+        const bool cube_compatible_image =
+            image.info.type == VideoCommon::ImageType::e2D &&
+            image.info.size.width == image.info.size.height &&
+            image.info.resources.layers >= 6 && !device->HasBrokenCubeImageCompatibility();
+        if (cube_compatible_image) {
+            create(TextureType::ColorCube, 6);
+            if (image.info.resources.layers % 6 == 0) {
+                // CUBE_ARRAY views additionally require a layer count that is a multiple of 6.
+                create(TextureType::ColorArrayCube, std::nullopt);
+            } else {
+                LOG_WARNING(Render_Vulkan,
+                            "Cube-array view requested over image with {} layers (not a multiple "
+                            "of 6); only the 6-layer cube view is created",
+                            image.info.resources.layers);
+            }
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "Cube view requested over non-cube-compatible image "
+                        "({}x{}, {} layers, type {}); using 2D views",
+                        image.info.size.width, image.info.size.height,
+                        image.info.resources.layers, static_cast<u32>(image.info.type));
+            create(TextureType::Color2D, 1);
+            create(TextureType::ColorArray2D, std::nullopt);
+            render_target = Handle(Shader::TextureType::ColorArray2D);
+        }
         break;
+    }
     case VideoCommon::ImageViewType::Buffer:
         ASSERT(false);
         break;
@@ -2604,11 +2650,10 @@ ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::ImageInfo&
 
 ImageView::ImageView(TextureCacheRuntime& runtime, const VideoCommon::NullImageViewParams& params)
     : VideoCommon::ImageViewBase{params}, device{&runtime.device} {
-    if (device->HasNullDescriptor()) {
-        return;
-    }
-
-    // Handle fallback for devices without nullDescriptor
+    // Always back the null view with a real 1x1 dummy image and views. Relying on
+    // robustness2 nullDescriptor leaves image_views[] empty, so Handle() below unwraps an
+    // empty optional (UB) and sampled descriptors read a null image -> (0,0,0,0) black
+    // materials on Mali. A real dummy view keeps every descriptor valid on all drivers.
     ImageInfo info{};
     info.format = PixelFormat::A8B8G8R8_UNORM;
 
@@ -2683,6 +2728,11 @@ VkImageView ImageView::StorageView(Shader::TextureType texture_type,
 }
 
 bool ImageView::IsRescaled() const noexcept {
+    // Null views and buffer-TIC views have no slot image; indexing with an invalid id or a
+    // null slot pointer faults at a small fixed offset on the GPU thread.
+    if (!slot_images || !image_id) {
+        return false;
+    }
     return (*slot_images)[image_id].IsRescaled();
 }
 

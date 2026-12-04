@@ -276,10 +276,21 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
     // re-emitted with values the command stream already carries.
     bool reuse_draw_state = false;
     if (Settings::values.renderer_draw_state_cache.GetValue()) {
-        reuse_draw_state = cached_pipeline == pipeline && cached_engine == maxwell3d &&
+        // Never reuse a draw that carries inline index data: those bytes are uploaded only by
+        // BindHostIndexBuffer inside Configure, so a reused draw would replay the previous
+        // draw's index buffer.
+        const bool has_inline_indexes =
+            !maxwell3d->draw_manager.draw_state.inline_index_draw_indexes.empty();
+        reuse_draw_state = !has_inline_indexes &&
+                           cached_pipeline == pipeline && cached_engine == maxwell3d &&
                            cached_is_indexed == is_indexed &&
                            cached_topology == maxwell3d->draw_manager.draw_state.topology &&
                            cached_register_epoch == maxwell3d->register_epoch &&
+                           // register_epoch and descriptor handles deliberately ignore
+                           // const-buffer DATA writes, but the streamed bytes are read by a
+                           // bound UBO. Force a re-Configure (and thus buffer re-sync) whenever
+                           // the guest streamed new UBO payload since the cached draw.
+                           cached_cb_data_epoch == maxwell3d->cb_data_epoch &&
                            cached_invalidation_epoch == invalidation_epoch &&
                            cached_renderpass_serial == scheduler.RenderPassSerial() &&
                            // register_epoch deliberately ignores const-buffer DATA writes, and
@@ -302,6 +313,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
         cached_is_indexed = is_indexed;
         cached_topology = maxwell3d->draw_manager.draw_state.topology;
         cached_register_epoch = maxwell3d->register_epoch;
+        cached_cb_data_epoch = maxwell3d->cb_data_epoch;
         cached_invalidation_epoch = invalidation_epoch;
         cached_renderpass_serial = scheduler.RenderPassSerial();
 
@@ -534,6 +546,9 @@ void RasterizerVulkan::DrawTexture() {
         gpu.TickWork();
     };
     FlushWork();
+    // DrawTexture writes the render target outside PrepareDraw; count it as render activity so
+    // the static frame-skip cannot hold a stale frame.
+    ++total_draws;
     // The blit binds its own pipeline and render pass.
     cached_pipeline = nullptr;
 
@@ -549,6 +564,14 @@ void RasterizerVulkan::DrawTexture() {
     const auto& sampler = texture_cache.GetSampler(draw_texture_state.src_sampler, false);
     const auto& texture = texture_cache.GetImageView(draw_texture_state.src_texture);
     const auto* framebuffer = texture_cache.GetFramebuffer();
+
+    // A null/failed source view (e.g. the null image view) would hand VK_NULL_HANDLE into the
+    // blit; skip the draw instead of crashing the GPU thread.
+    if (draw_texture_state.src_texture == VideoCommon::NULL_IMAGE_VIEW_ID ||
+        texture.ImageHandle() == VK_NULL_HANDLE || texture.RenderTarget() == VK_NULL_HANDLE) {
+        LOG_WARNING(Render_Vulkan, "DrawTexture: source view is null; skipping blit");
+        return;
+    }
 
     const bool src_rescaling = texture_cache.IsRescaling() && texture.IsRescaled();
     const bool dst_rescaling = texture_cache.IsRescaling() && framebuffer->IsRescaled();
@@ -591,6 +614,10 @@ void RasterizerVulkan::DrawTexture() {
 }
 
 void RasterizerVulkan::Clear(u32 layer_count) {
+    // Clears change the render target without going through PrepareDraw; count them as render
+    // activity so the static frame-skip cannot hold a stale frame during clear-only sequences
+    // (menu fades, boot flashes).
+    ++total_draws;
     FlushWork();
     gpu_memory->FlushCaching();
     // Clears begin their own render pass and may blit through a different pipeline.
@@ -871,6 +898,9 @@ void RasterizerVulkan::Clear(u32 layer_count) {
 }
 
 void RasterizerVulkan::DispatchCompute() {
+    // Compute can write render-target-feeding storage; count it as render activity for the
+    // static frame-skip.
+    ++total_draws;
     if (Settings::values.skip_compute_shaders.GetValue()) {
         const auto indirect_address = kepler_compute->GetIndirectComputeAddress();
         if (!indirect_address) {

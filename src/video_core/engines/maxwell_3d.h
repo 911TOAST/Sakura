@@ -3171,6 +3171,11 @@ public:
     /// invalidate a renderer's steady-state draw cache.
     u64 register_epoch{};
 
+    /// Incremented on every streamed constant-buffer DATA write (CB_DATA / CB multi-data). The
+    /// register_epoch deliberately ignores these, but a renderer that reuses steady-state draw
+    /// state must still notice them: the streamed bytes land in guest memory a bound UBO reads.
+    u64 cb_data_epoch{};
+
     DrawManager draw_manager;
 
     GPUVAddr GetMacroAddress(size_t index) const {

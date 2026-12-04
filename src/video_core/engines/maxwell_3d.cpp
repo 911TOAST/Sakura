@@ -655,6 +655,9 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
     const GPUVAddr address{buffer_address + regs.const_buffer.offset};
     const size_t copy_size = amount * sizeof(u32);
     memory_manager.WriteBlockCached(address, start_base, copy_size);
+    // Track streamed UBO payload so steady-state draw-state caches can detect the change
+    // (register_epoch deliberately ignores CB data writes).
+    ++cb_data_epoch;
 
     // Increment the current buffer position.
     regs.const_buffer.offset += static_cast<u32>(copy_size);

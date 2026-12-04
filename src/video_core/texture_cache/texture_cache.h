@@ -14,6 +14,7 @@
 #include <boost/container/small_vector.hpp>
 
 #include "common/alignment.h"
+#include "common/logging.h"
 #include "common/settings.h"
 #include "common/slot_vector.h"
 #include "video_core/control/channel_state.h"
@@ -394,7 +395,8 @@ SamplerId TextureCache<P>::GetSamplerId(u32 index, bool compute) {
         channel_state->sampler_ids.insert_or_assign(map_index, id);
         return id;
     }
-    return channel_state->sampler_ids.find(map_index)->second;
+    auto const it = channel_state->sampler_ids.find(map_index);
+    return it != channel_state->sampler_ids.end() ? it->second : NULL_SAMPLER_ID;
 }
 
 template <class P>
@@ -689,6 +691,9 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
         return NULL_IMAGE_VIEW_ID;
     }
     auto const it = channel_state->image_view_ids.find(map_index);
+    if (it == channel_state->image_view_ids.end()) {
+        return NULL_IMAGE_VIEW_ID;
+    }
     if (it->second != NULL_IMAGE_VIEW_ID)
         PrepareImageView(it->second, false, false);
     return it->second;
@@ -1032,7 +1037,15 @@ bool TextureCache<P>::BlitImage(const Tegra::Engines::Fermi2D::Surface& dst,
 
     // TODO: Deduplicate
     const std::optional src_base = src_image.TryFindBase(src.Address());
-    const SubresourceRange src_range{.base = src_base.value(), .extent = {1, 1}};
+    if (!src_base) {
+        // The blit source address does not map into the found image (alias/overlap resolution
+        // picked a neighbouring image). Throwing bad_optional_access on the GPU thread kills
+        // the emulator; skip the blit instead.
+        LOG_WARNING(HW_GPU, "BlitImage: source address {:x} not found in image; skipping blit",
+                    src.Address());
+        return false;
+    }
+    const SubresourceRange src_range{.base = *src_base, .extent = {1, 1}};
     const ImageViewInfo src_view_info(ImageViewType::e2D, images.src_format, src_range);
     // Only the view is needed here; the source framebuffer exists solely for the OpenGL
     // FRAMEBUFFER_BLITS path, and building it costs a framebuffer-map lookup per blit.
@@ -1048,7 +1061,12 @@ bool TextureCache<P>::BlitImage(const Tegra::Engines::Fermi2D::Surface& dst,
     }
 
     const std::optional dst_base = dst_image.TryFindBase(dst.Address());
-    const SubresourceRange dst_range{.base = dst_base.value(), .extent = {1, 1}};
+    if (!dst_base) {
+        LOG_WARNING(HW_GPU, "BlitImage: destination address {:x} not found in image; skipping blit",
+                    dst.Address());
+        return false;
+    }
+    const SubresourceRange dst_range{.base = *dst_base, .extent = {1, 1}};
     const ImageViewInfo dst_view_info(ImageViewType::e2D, images.dst_format, dst_range);
     const auto [dst_framebuffer_id, dst_view_id] = RenderTargetFromImage(dst_id, dst_view_info);
     const auto [dst_samples_x, dst_samples_y] = SamplesLog2(dst_image.info.num_samples);
