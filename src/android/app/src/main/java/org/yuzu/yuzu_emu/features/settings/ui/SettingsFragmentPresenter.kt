@@ -262,6 +262,8 @@ class SettingsFragmentPresenter(
             add(LongSetting.CUSTOM_RTC.key)
 
             add(HeaderSetting(R.string.cpu))
+            add(IntSetting.CPU_BACKEND.key)
+            add(IntSetting.CPU_ACCURACY.key)
             add(IntSetting.FAST_CPU_TIME.key)
             add(BooleanSetting.CORE_SYNC_CORE_SPEED.key)
 
@@ -352,6 +354,9 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.RENDERER_REACTIVE_FLUSHING.key)
             add(BooleanSetting.MALI_AFRC.key)
             add(BooleanSetting.FRAME_GEN.key)
+            add(IntSetting.FRAME_GEN_MULTIPLIER.key)
+            add(BooleanSetting.ASR_JITTER.key)
+            add(BooleanSetting.ASR_MV_REUSE.key)
             add(
                 RunnableSetting(
                     titleId = R.string.frame_gen_import_dll,
@@ -373,6 +378,7 @@ class SettingsFragmentPresenter(
             add(HeaderSetting(R.string.hacks))
 
             add(IntSetting.FAST_GPU_TIME.key)
+            add(BooleanSetting.RENDERER_STATIC_FRAME_SKIP.key)
             add(BooleanSetting.SKIP_CPU_INNER_INVALIDATION.key)
             add(BooleanSetting.FIX_BLOOM_EFFECTS.key)
             add(BooleanSetting.EMULATE_BGR565.key)
@@ -429,10 +435,25 @@ class SettingsFragmentPresenter(
         BooleanSetting.USE_OPTIMIZED_VERTEX_BUFFERS,
         BooleanSetting.ENABLE_BUFFER_HISTORY,
         BooleanSetting.ENABLE_GPU_BUFFER_READBACK,
+        BooleanSetting.RENDERER_FAST_TLB,
+        BooleanSetting.RENDERER_UMA_ZERO_COPY,
+        BooleanSetting.RENDERER_UINT_TEXEL_BUFFERS,
+        BooleanSetting.RENDERER_NARROW_PASS_BARRIERS,
+        BooleanSetting.RENDERER_DESCRIPTOR_CACHE,
+        BooleanSetting.RENDERER_NONUNIFORM_GATING,
+        BooleanSetting.RENDERER_FLUSH_GOVERNOR,
+        BooleanSetting.RENDERER_NO_GEOMETRY_STREAMS,
+        BooleanSetting.RENDERER_NO_VERTEX_COMPACTION,
         BooleanSetting.RENDERER_ASYNCHRONOUS_SHADERS,
         BooleanSetting.SHADOW_COMPARE_BYPASS,
         BooleanSetting.FORCE_STATIC_VERTEX_INPUT,
         BooleanSetting.NO_WELL,
+        BooleanSetting.RENDERER_NO_ASTC_DECODE_MODE,
+        BooleanSetting.RENDERER_NO_GPU_ROBUST_ACCESS,
+        BooleanSetting.RENDERER_NO_TEXTURE_RESCALE,
+        BooleanSetting.RENDERER_MALI_FAST_MATH,
+        BooleanSetting.FORCE_IMPLICIT_LOD_EXPLICIT,
+        BooleanSetting.SHADOW_COMPARE_MANUAL_FLIP,
         BooleanSetting.RENDERER_ASYNC_PRESENTATION,
         BooleanSetting.RENDERER_REACTIVE_FLUSHING,
         BooleanSetting.SKIP_CPU_INNER_INVALIDATION,
@@ -468,6 +489,11 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.RENDERER_AFBC_LAYOUTS.key)
             add(BooleanSetting.RENDERER_OPTIMAL_ATTACHMENTS.key)
             add(BooleanSetting.RENDERER_FEEDBACK_LOOP_LAYOUT.key)
+            add(BooleanSetting.RENDERER_DESCRIPTOR_CACHE.key)
+            add(BooleanSetting.RENDERER_NONUNIFORM_GATING.key)
+            add(BooleanSetting.RENDERER_FLUSH_GOVERNOR.key)
+            add(BooleanSetting.RENDERER_NO_GEOMETRY_STREAMS.key)
+            add(BooleanSetting.RENDERER_NO_VERTEX_COMPACTION.key)
 
             add(HeaderSetting(R.string.experiments_group_present))
             add(BooleanSetting.RENDERER_DRS.key)
@@ -478,6 +504,10 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.USE_OPTIMIZED_VERTEX_BUFFERS.key)
             add(BooleanSetting.ENABLE_BUFFER_HISTORY.key)
             add(BooleanSetting.ENABLE_GPU_BUFFER_READBACK.key)
+            add(BooleanSetting.RENDERER_FAST_TLB.key)
+            add(BooleanSetting.RENDERER_UMA_ZERO_COPY.key)
+            add(BooleanSetting.RENDERER_UINT_TEXEL_BUFFERS.key)
+            add(BooleanSetting.RENDERER_NARROW_PASS_BARRIERS.key)
 
             add(HeaderSetting(R.string.experiments_group_shaders))
             add(BooleanSetting.RENDERER_RELAXED_PRECISION.key)
@@ -485,6 +515,10 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.SHADOW_COMPARE_BYPASS.key)
             add(BooleanSetting.FORCE_STATIC_VERTEX_INPUT.key)
             add(BooleanSetting.NO_WELL.key)
+            add(BooleanSetting.RENDERER_NO_ASTC_DECODE_MODE.key)
+            add(BooleanSetting.RENDERER_NO_GPU_ROBUST_ACCESS.key)
+            add(BooleanSetting.RENDERER_NO_TEXTURE_RESCALE.key)
+            add(BooleanSetting.RENDERER_MALI_FAST_MATH.key)
 
             add(HeaderSetting(R.string.experiments_group_risky))
             add(BooleanSetting.RENDERER_ASYNC_PRESENTATION.key)
@@ -492,6 +526,8 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.SKIP_CPU_INNER_INVALIDATION.key)
             add(BooleanSetting.SKIP_CPU_READBACK.key)
             add(BooleanSetting.APPROX_OCCLUSION_QUERIES.key)
+            add(BooleanSetting.FORCE_IMPLICIT_LOD_EXPLICIT.key)
+            add(BooleanSetting.SHADOW_COMPARE_MANUAL_FLIP.key)
         }
     }
 
@@ -560,6 +596,7 @@ class SettingsFragmentPresenter(
 
     private fun addAudioSettings(sl: ArrayList<SettingsItem>) {
         sl.apply {
+            add(BooleanSetting.AUDIO_MUTED.key)
             add(IntSetting.AUDIO_OUTPUT_ENGINE.key)
             add(ByteSetting.AUDIO_VOLUME.key)
             add(BooleanSetting.FAST_AUDIO_DSP.key)
@@ -1275,6 +1312,7 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.UI_HAPTIC_FEEDBACK.key)
             add(BooleanSetting.UI_SOUND_FEEDBACK.key)
             add(BooleanSetting.UI_TRANSITION_ANIMATION.key)
+            add(BooleanSetting.UI_LAUNCH_SPRING.key)
 
             add(HeaderSetting(R.string.interface_look))
 

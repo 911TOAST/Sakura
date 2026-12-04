@@ -244,7 +244,14 @@
 
     <string name="alphabetical">Alphabetical</string>
     <string name="view_list">List</string>
-    <string name="view_grid">Grid</string>
+    <string name="library_view">Library view</string>
+    <string name="view_grid_description">Full-size artwork cards, three per row.</string>
+    <string name="view_grid_compact_description">Dense grid for very large libraries.</string>
+    <string name="view_list_description">One row per game with title and details.</string>
+    <string name="view_cinema_description">Large banner cards stacked vertically.</string>
+    <string name="view_carousel_description">Featured shelf that scales the centred card up.</string>
+    <string name="view_landscape_showcase_description">Wide landscape banners, one per row.</string>
+
     <string name="view_grid_compact">Compact Grid</string>
     <string name="view_carousel">Carousel</string>
     <string name="view_cinema">Cinema</string>
@@ -317,10 +324,13 @@
     <string name="home_filter_new">New</string>
     <string name="home_filter_favorites">Favorites</string>
     <string name="pin_favorite">Pin to favorites</string>
+    <string name="pin_favorite_description">Show this game in the favorites row at the top of the library.</string>
     <string name="unpin_favorite">Unpin from favorites</string>
+    <string name="unpin_favorite_description">Remove this game from the favorites row. The game itself stays in the library.</string>
     <string name="favorite_added">Added to favorites</string>
     <string name="favorite_removed">Removed from favorites</string>
     <string name="game_properties">Properties</string>
+    <string name="game_properties_description">Per-game settings, add-ons, metadata and play time.</string>
     <string name="recompile_gpu">Recompile shaders</string>
     <string name="recompile_gpu_description">Recompile this game\'s saved shaders and rebuild its GPU pipelines before gameplay starts. Use this after changing drivers or if graphics are corrupted. The first launch may take longer.</string>
     <string name="recompile_gpu_queue_failed">Couldn\'t queue the shader recompile. Check that the cache directory is writable.</string>
@@ -1394,7 +1404,11 @@
 
     <!-- ArmASR tuning -->
     <string name="asr_jitter">ASR jitter</string>
+    <string name="asr_jitter_description">Adds sub-pixel jitter to the upscaler\'s sample positions each frame, sharpening fine detail at the cost of slight shimmer on high-contrast edges. Part of AMD FSR 1-style upscaling used for generated frames.</string>
     <string name="asr_mv_reuse">ASR motion vector reuse</string>
+    <string name="asr_mv_reuse_description">Reuses the previous frame\'s motion vectors when the camera has barely moved instead of recomputing them, saving GPU time during static scenes. Disable if generated frames ghost or smear when the game is paused.</string>
+    <string name="audio_muted">Mute audio</string>
+    <string name="audio_muted_description">Silences all emulator output without touching the volume slider. The audio pipeline keeps running so game logic that depends on it stays in sync.</string>
 
     <!-- Anti-Aliasing -->
     <string name="anti_aliasing_none">None</string>
@@ -2213,7 +2227,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
     <string name="private_chip">Private</string>
     <string name="private_add">Add to private games</string>
+    <string name="private_add_description">Hide this game behind the private page. It disappears from the library, search and shortcuts until unlocked.</string>
     <string name="private_remove">Remove from private games</string>
+    <string name="private_remove_description">Put this game back into the main library.</string>
     <string name="private_added">Added to private games</string>
     <string name="private_removed">Removed from private games</string>
     <string name="private_unlock_title">Unlock private games</string>

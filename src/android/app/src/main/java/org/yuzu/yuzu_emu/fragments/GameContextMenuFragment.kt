@@ -1,0 +1,225 @@
+// SPDX-FileCopyrightText: Copyright 2026 suyu Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package org.yuzu.yuzu_emu.fragments
+
+import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.fragment.app.FragmentManager
+import androidx.navigation.Navigation
+import androidx.navigation.fragment.findNavController
+import com.google.android.material.bottomsheet.BottomSheetDialogFragment
+import org.yuzu.yuzu_emu.HomeNavigationDirections
+import org.yuzu.yuzu_emu.R
+import org.yuzu.yuzu_emu.YuzuApplication
+import org.yuzu.yuzu_emu.databinding.DialogGameContextBinding
+import org.yuzu.yuzu_emu.model.Game
+import org.yuzu.yuzu_emu.model.GamesViewModel
+import org.yuzu.yuzu_emu.utils.DirectoryInitialization
+import org.yuzu.yuzu_emu.utils.FavStore
+import org.yuzu.yuzu_emu.utils.PrivateGames
+import org.yuzu.yuzu_emu.utils.SakuraDialogs
+import org.yuzu.yuzu_emu.utils.SuyuMotion
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.lifecycle.ViewModelProvider
+import androidx.preference.PreferenceManager
+import java.io.File
+
+/**
+ * Material 3 bottom sheet replacement for the old game long-press PopupMenu: a titled header and
+ * four labelled action rows with icon, title and explanation, staggered entrance micro-animation
+ * and press-scale feedback. Self-contained: every action is derived from live stores at click
+ * time, so the sheet survives rotation without stale flags.
+ */
+class GameContextMenuFragment : BottomSheetDialogFragment() {
+    private var _binding: DialogGameContextBinding? = null
+    private val binding get() = _binding!!
+
+    private val gamePath by lazy { requireArguments().getString(ARG_PATH) ?: "" }
+    private val gameTitle by lazy { requireArguments().getString(ARG_TITLE) ?: "" }
+
+    private var game: Game? = null
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
+        _binding = DialogGameContextBinding.inflate(inflater, container, false)
+        return binding.root
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        binding.gameContextTitle.text = gameTitle
+        binding.gameContextPath.text = gamePath
+
+        refreshFavoriteRow()
+        refreshPrivateRow()
+        binding.gameContextSubProperties.setText(R.string.game_properties_description)
+        binding.gameContextSubRecompile.setText(R.string.recompile_gpu_description)
+
+        val rows = listOf(
+            binding.gameContextActionProperties,
+            binding.gameContextActionFavorite,
+            binding.gameContextActionPrivate,
+            binding.gameContextActionRecompile
+        )
+        rows.forEach { SuyuMotion.installPressFeedback(it, haptic = true) }
+
+        // Micro-animation: rows spring in top-to-bottom, one beat apart.
+        rows.forEachIndexed { index, row ->
+            row.alpha = 0f
+            SuyuMotion.springUp(row, fromTranslationY = 36f, delayMs = 60L + index * 45L)
+        }
+        SuyuMotion.pop(binding.gameContextTitle, fromScale = 0.94f)
+
+        binding.gameContextActionProperties.setOnClickListener { openProperties() }
+        binding.gameContextActionFavorite.setOnClickListener { toggleFavorite() }
+        binding.gameContextActionPrivate.setOnClickListener { togglePrivate() }
+        binding.gameContextActionRecompile.setOnClickListener { confirmRecompile() }
+    }
+
+    private fun refreshFavoriteRow() {
+        val fav = FavStore.has(gamePath)
+        binding.gameContextTextFavorite.setText(
+            if (fav) R.string.unpin_favorite else R.string.pin_favorite
+        )
+        binding.gameContextSubFavorite.setText(
+            if (fav) R.string.unpin_favorite_description else R.string.pin_favorite_description
+        )
+    }
+
+    private fun refreshPrivateRow() {
+        val isPrivate = PrivateGames.isPrivate(YuzuApplication.appContext, gamePath)
+        binding.gameContextTextPrivate.setText(
+            if (isPrivate) R.string.private_remove else R.string.private_add
+        )
+        binding.gameContextSubPrivate.setText(
+            if (isPrivate) R.string.private_remove_description else R.string.private_add_description
+        )
+    }
+
+    private fun resolveGame(): Game? {
+        game?.let { return it }
+        val found = ViewModelProvider(requireActivity())[GamesViewModel::class.java]
+            .games.value.firstOrNull { it.path == gamePath }
+        game = found
+        return found
+    }
+
+    private fun bumpLibrary() {
+        ViewModelProvider(requireActivity())[GamesViewModel::class.java].bumpFavorites()
+    }
+
+    private fun toast(res: Int) {
+        Toast.makeText(YuzuApplication.appContext, res, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun openProperties() {
+        val target = resolveGame() ?: return dismiss()
+        val action = HomeNavigationDirections.actionGlobalPerGamePropertiesFragment(target)
+        dismiss()
+        runCatching { findNavController().navigate(action) }
+    }
+
+    private fun toggleFavorite() {
+        val added = FavStore.toggle(gamePath)
+        toast(if (added) R.string.favorite_added else R.string.favorite_removed)
+        refreshFavoriteRow()
+        bumpLibrary()
+        SuyuMotion.toggleFeedback(binding.gameContextIconFavorite)
+    }
+
+    private fun togglePrivate() {
+        val nowPrivate = !PrivateGames.isPrivate(YuzuApplication.appContext, gamePath)
+        // Hiding a game also pulls its launcher shortcut; private games never
+        // advertise themselves outside the library.
+        PrivateGames.setPrivate(YuzuApplication.appContext, gamePath, nowPrivate)
+        if (nowPrivate) {
+            ShortcutManagerCompat.removeDynamicShortcuts(
+                YuzuApplication.appContext,
+                listOf(gamePath)
+            )
+        }
+        toast(if (nowPrivate) R.string.private_added else R.string.private_removed)
+        refreshPrivateRow()
+        bumpLibrary()
+        SuyuMotion.toggleFeedback(binding.gameContextIconPrivate)
+    }
+
+    private fun confirmRecompile() {
+        val target = resolveGame() ?: return dismiss()
+        if (target.programIdHex == "0") {
+            toast(R.string.recompile_gpu)
+            return
+        }
+        dismiss()
+        SakuraDialogs.builder(requireActivity())
+            .setTitle(R.string.recompile_gpu)
+            .setMessage(R.string.recompile_gpu_description)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.launch) { _, _ -> queueAndLaunch(target) }
+            .show()
+    }
+
+    private fun queueAndLaunch(game: Game) {
+        val cacheDir = File(
+            DirectoryInitialization.userDirectory,
+            "cache/shader/${game.programIdHex.lowercase()}"
+        )
+        val marker = File(cacheDir, "force_gpu_recompile.once")
+        val queued = runCatching {
+            (cacheDir.mkdirs() || cacheDir.isDirectory).also { created ->
+                if (created) marker.writeText("1")
+            }
+        }.getOrDefault(false)
+
+        if (queued) {
+            val preferences =
+                PreferenceManager.getDefaultSharedPreferences(YuzuApplication.appContext)
+            preferences.edit().putLong(game.keyLastPlayedTime, System.currentTimeMillis()).apply()
+            val action = HomeNavigationDirections.actionGlobalEmulationActivity(game, true)
+            runCatching {
+                val activity = activity as? AppCompatActivity ?: return@runCatching
+                Navigation.findNavController(activity, R.id.fragment_container).navigate(action)
+            }.onFailure {
+                Toast.makeText(
+                    YuzuApplication.appContext,
+                    R.string.recompile_gpu_queue_failed,
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else {
+            Toast.makeText(
+                YuzuApplication.appContext,
+                R.string.recompile_gpu_queue_failed,
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+
+    companion object {
+        private const val ARG_PATH = "path"
+        private const val ARG_TITLE = "title"
+        const val TAG = "GameContextMenuFragment"
+
+        fun show(fm: FragmentManager, path: String, title: String) {
+            val dialog = GameContextMenuFragment()
+            dialog.arguments = Bundle().apply {
+                putString(ARG_PATH, path)
+                putString(ARG_TITLE, title)
+            }
+            dialog.show(fm, TAG)
+        }
+    }
+}

@@ -17,7 +17,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
-import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -44,6 +43,7 @@ import org.yuzu.yuzu_emu.databinding.FragmentGamesBinding
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.model.AppletInfo
 import org.yuzu.yuzu_emu.model.Game
+import org.yuzu.yuzu_emu.fragments.GameViewMenuFragment
 import org.yuzu.yuzu_emu.model.GamesViewModel
 import org.yuzu.yuzu_emu.model.HomeViewModel
 import org.yuzu.yuzu_emu.model.UpdateViewModel
@@ -72,7 +72,7 @@ import org.yuzu.yuzu_emu.utils.LibraryAppearance
 import org.yuzu.yuzu_emu.utils.PrivateGames
 import org.yuzu.yuzu_emu.utils.UiLayout
 
-class GamesFragment : Fragment() {
+class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
     private var _binding: FragmentGamesBinding? = null
     private val binding get() = _binding!!
 
@@ -796,6 +796,13 @@ class GamesFragment : Fragment() {
                 R.id.filter_private -> if (PrivateGames.isUnlocked()) R.id.filter_private else View.NO_ID
                 else -> View.NO_ID
             }
+            // Micro-animation: the tapped chip pops so the selection reads as an event,
+            // not just a colour change.
+            checkedIds.firstOrNull()?.let { id ->
+                binding.filterChips.findViewById<View>(id)?.let { chip ->
+                    SuyuMotion.pop(chip, fromScale = 0.92f)
+                }
+            }
             preferences.edit { putString(PREF_SORT_TYPE, filterIdToString(currentFilter)) }
             filterAndSearch()
         }
@@ -913,82 +920,22 @@ class GamesFragment : Fragment() {
     }
 
     private fun showViewMenu(anchor: View) {
-        val popup = PopupMenu(requireContext(), anchor)
-        popup.menuInflater.inflate(R.menu.menu_game_views, popup.menu)
-        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        if (!isLandscape) {
-            popup.menu.findItem(R.id.view_carousel)?.isVisible = false
-            popup.menu.findItem(R.id.view_landscape_showcase)?.isVisible = false
+        // Material 3 bottom sheet replaces the PopupMenu; selection lands in
+        // onGameViewSelected below.
+        GameViewMenuFragment.show(childFragmentManager, getCurrentViewType())
+    }
+
+    override fun onGameViewSelected(viewType: Int) {
+        // Save the position before the adapter is rebound; the old code called onPause() by
+        // hand for the same reason, which re-ran every real onPause side effect.
+        if (getCurrentViewType() == GameAdapter.VIEW_TYPE_CAROUSEL) {
+            saveCarouselScroll()
         }
-
-        val currentViewType = getCurrentViewType()
-        when (currentViewType) {
-            GameAdapter.VIEW_TYPE_LIST -> popup.menu.findItem(R.id.view_list).isChecked = true
-            GameAdapter.VIEW_TYPE_GRID_COMPACT -> popup.menu.findItem(R.id.view_grid_compact).isChecked = true
-            GameAdapter.VIEW_TYPE_GRID -> popup.menu.findItem(R.id.view_grid).isChecked = true
-            GameAdapter.VIEW_TYPE_CAROUSEL -> popup.menu.findItem(R.id.view_carousel).isChecked = true
-            GameAdapter.VIEW_TYPE_CINEMA -> popup.menu.findItem(R.id.view_cinema).isChecked = true
-            GameAdapter.VIEW_TYPE_LANDSCAPE_SHOWCASE ->
-                popup.menu.findItem(R.id.view_landscape_showcase).isChecked = true
+        setCurrentViewType(viewType)
+        applyGridGamesBinding()
+        if (viewType == GameAdapter.VIEW_TYPE_CAROUSEL) {
+            restoreCarouselScroll()
         }
-
-        popup.setOnMenuItemClickListener { item ->
-            // Save the position before the adapter is rebound; the old code called onPause() by
-            // hand for the same reason, which re-ran every real onPause side effect.
-            if (getCurrentViewType() == GameAdapter.VIEW_TYPE_CAROUSEL) {
-                saveCarouselScroll()
-            }
-            when (item.itemId) {
-                R.id.view_grid -> {
-                    setCurrentViewType(GameAdapter.VIEW_TYPE_GRID)
-                    applyGridGamesBinding()
-                    item.isChecked = true
-                    true
-                }
-
-                R.id.view_grid_compact -> {
-                    setCurrentViewType(GameAdapter.VIEW_TYPE_GRID_COMPACT)
-                    applyGridGamesBinding()
-                    item.isChecked = true
-                    true
-                }
-
-                R.id.view_list -> {
-                    setCurrentViewType(GameAdapter.VIEW_TYPE_LIST)
-                    applyGridGamesBinding()
-                    item.isChecked = true
-                    true
-                }
-
-                R.id.view_cinema -> {
-                    setCurrentViewType(GameAdapter.VIEW_TYPE_CINEMA)
-                    applyGridGamesBinding()
-                    item.isChecked = true
-                    true
-                }
-
-                R.id.view_carousel -> {
-                    if (!item.isChecked || getCurrentViewType() != GameAdapter.VIEW_TYPE_CAROUSEL) {
-                        setCurrentViewType(GameAdapter.VIEW_TYPE_CAROUSEL)
-                        applyGridGamesBinding()
-                        item.isChecked = true
-                        restoreCarouselScroll()
-                    }
-                    true
-                }
-
-                R.id.view_landscape_showcase -> {
-                    setCurrentViewType(GameAdapter.VIEW_TYPE_LANDSCAPE_SHOWCASE)
-                    applyGridGamesBinding()
-                    item.isChecked = true
-                    true
-                }
-
-                else -> false
-            }
-        }
-
-        popup.show()
     }
 
     // Track current filter

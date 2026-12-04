@@ -197,6 +197,13 @@ abstract class SettingsItem(
                 )
             )
             put(
+                SwitchSetting(
+                    BooleanSetting.AUDIO_MUTED,
+                    titleId = R.string.audio_muted,
+                    descriptionId = R.string.audio_muted_description
+                )
+            )
+            put(
                 SingleChoiceSetting(
                     IntSetting.CPU_BACKEND,
                     titleId = R.string.cpu_backend,
@@ -919,6 +926,13 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
+                    BooleanSetting.RENDERER_ADAPTIVE_FRAME_SKIP,
+                    titleId = R.string.renderer_adaptive_frame_skip,
+                    descriptionId = R.string.renderer_adaptive_frame_skip_description
+                )
+            )
+            put(
+                SwitchSetting(
                     BooleanSetting.RENDERER_STATIC_FRAME_SKIP,
                     titleId = R.string.renderer_static_frame_skip,
                     descriptionId = R.string.renderer_static_frame_skip_description
@@ -1124,6 +1138,20 @@ abstract class SettingsItem(
                     min = 2,
                     max = 4,
                     units = "x"
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.ASR_JITTER,
+                    titleId = R.string.asr_jitter,
+                    descriptionId = R.string.asr_jitter_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.ASR_MV_REUSE,
+                    titleId = R.string.asr_mv_reuse,
+                    descriptionId = R.string.asr_mv_reuse_description
                 )
             )
             put(

@@ -11,7 +11,6 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
-import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.pm.ShortcutInfoCompat
@@ -28,6 +27,7 @@ import kotlinx.coroutines.withContext
 import org.yuzu.yuzu_emu.HomeNavigationDirections
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.YuzuApplication
+import org.yuzu.yuzu_emu.fragments.GameContextMenuFragment
 import org.yuzu.yuzu_emu.databinding.CardGameListBinding
 import org.yuzu.yuzu_emu.databinding.CardGameGridBinding
 import org.yuzu.yuzu_emu.databinding.CardGameCarouselBinding
@@ -37,7 +37,6 @@ import org.yuzu.yuzu_emu.model.GamesViewModel
 import org.yuzu.yuzu_emu.utils.GameIconUtils
 import org.yuzu.yuzu_emu.utils.LibraryAppearance
 import org.yuzu.yuzu_emu.utils.PrivateGames
-import org.yuzu.yuzu_emu.utils.FavStore
 import org.yuzu.yuzu_emu.utils.SuyuMotion
 import org.yuzu.yuzu_emu.utils.UiLayout
 import org.yuzu.yuzu_emu.utils.ViewUtils.marquee
@@ -301,6 +300,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             gridBinding.imageGameScreen.contentDescription =
                 gridBinding.root.context.getString(R.string.game_image_desc, model.title)
             gridBinding.cardGameGrid.setOnClickListener { onClick(model) }
+            SuyuMotion.installPressFeedback(gridBinding.cardGameGrid)
             gridBinding.cardGameGrid.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(gridBinding.cardGameGrid)
 
@@ -334,6 +334,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             gridCompactBinding.imageGameScreenCompact.contentDescription =
                 gridCompactBinding.root.context.getString(R.string.game_image_desc, model.title)
             gridCompactBinding.cardGameGridCompact.setOnClickListener { onClick(model) }
+            SuyuMotion.installPressFeedback(gridCompactBinding.cardGameGridCompact)
             gridCompactBinding.cardGameGridCompact.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(gridCompactBinding.cardGameGridCompact)
 
@@ -362,6 +363,8 @@ class GameAdapter(private val activity: AppCompatActivity) :
             cinemaBinding.imageGameCinema.contentDescription =
                 cinemaBinding.root.context.getString(R.string.game_image_desc, model.title)
             cinemaBinding.cardGameCinema.setOnClickListener { onClick(model) }
+            SuyuMotion.installPressFeedback(cinemaBinding.cardGameCinema)
+            SuyuMotion.installTiltFeedback(cinemaBinding.cardGameCinema)
             cinemaBinding.cardGameCinema.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(cinemaBinding.cardGameCinema)
         }
@@ -384,6 +387,8 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 topOnly = true
             )
             showcaseBinding.cardGameLandscapeShowcase.setOnClickListener { onClick(model) }
+            SuyuMotion.installPressFeedback(showcaseBinding.cardGameLandscapeShowcase)
+            SuyuMotion.installTiltFeedback(showcaseBinding.cardGameLandscapeShowcase)
             showcaseBinding.cardGameLandscapeShowcase.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(showcaseBinding.cardGameLandscapeShowcase)
         }
@@ -407,6 +412,8 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 topOnly = false
             )
             carouselBinding.cardGameCarousel.setOnClickListener { onClick(model) }
+            // No press-scale feedback here on purpose: CarouselRecyclerView owns the card's
+            // scale every frame, so a spring would fight the layout's own transform.
             carouselBinding.cardGameCarousel.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(carouselBinding.cardGameCarousel)
 
@@ -514,66 +521,15 @@ class GameAdapter(private val activity: AppCompatActivity) :
         }
 
         fun onLongClick(game: Game): Boolean {
-            val popup = PopupMenu(activity, binding.root)
-            val fav = FavStore.has(game.path)
-            val isPrivate = PrivateGames.isPrivate(YuzuApplication.appContext, game.path)
-            popup.menu.add(0, 1, 0, R.string.game_properties)
-            popup.menu.add(0, 2, 1, if (fav) R.string.unpin_favorite else R.string.pin_favorite)
-            popup.menu.add(0, 4, 2, if (isPrivate) R.string.private_remove else R.string.private_add)
-            popup.menu.add(0, 3, 3, R.string.recompile_gpu).isEnabled = game.programIdHex != "0"
-            popup.setOnMenuItemClickListener { item ->
-                when (item.itemId) {
-                    1 -> {
-                        openProperties(game)
-                        true
-                    }
-                    2 -> {
-                        val added = FavStore.toggle(game.path)
-                        Toast.makeText(
-                            YuzuApplication.appContext,
-                            if (added) R.string.favorite_added else R.string.favorite_removed,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        ViewModelProvider(activity)[GamesViewModel::class.java].bumpFavorites()
-                        true
-                    }
-                    3 -> {
-                        confirmGpuRecompile(game)
-                        true
-                    }
-                    4 -> {
-                        // Hiding a game also pulls its launcher shortcut; private games never
-                        // advertise themselves outside the library.
-                        val nowPrivate = !isPrivate
-                        PrivateGames.setPrivate(YuzuApplication.appContext, game.path, nowPrivate)
-                        if (nowPrivate) {
-                            ShortcutManagerCompat.removeDynamicShortcuts(
-                                YuzuApplication.appContext,
-                                listOf(game.path)
-                            )
-                        }
-                        Toast.makeText(
-                            YuzuApplication.appContext,
-                            if (nowPrivate) R.string.private_added else R.string.private_removed,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        ViewModelProvider(activity)[GamesViewModel::class.java].bumpFavorites()
-                        true
-                    }
-                    else -> false
-                }
-            }
-            popup.show()
+            // Material 3 bottom sheet replaces the bare PopupMenu: labelled action rows with
+            // icons, explanations and staggered entrance animation. All actions live in the
+            // dialog itself (see GameContextMenuFragment) so the sheet survives rotation.
+            GameContextMenuFragment.show(
+                activity.supportFragmentManager,
+                game.path,
+                game.title
+            )
             return true
-        }
-
-        private fun confirmGpuRecompile(game: Game) {
-            SakuraDialogs.builder(activity)
-                .setTitle(R.string.recompile_gpu)
-                .setMessage(R.string.recompile_gpu_description)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.launch) { _, _ -> onClick(game, recompileGpu = true) }
-                .show()
         }
 
         private fun queueGpuRecompile(game: Game): Boolean {
@@ -587,23 +543,6 @@ class GameAdapter(private val activity: AppCompatActivity) :
                     if (created) marker.writeText("1")
                 }
             }.getOrDefault(false)
-        }
-
-        private fun openProperties(game: Game): Boolean {
-            val action = HomeNavigationDirections.actionGlobalPerGamePropertiesFragment(game)
-
-            // Long press opens the per-game properties screen with plain navigation.
-            // The old code passed ActivityOptionsCompat.makeSceneTransitionAnimation() here;
-            // that transition is executed by the framework *after* navigate() returns, so a
-            // bad shared view (recycled, clipped, duplicate transitionName, activity tearing
-            // down) crashed the whole app outside any try/catch. The destination fragment's
-            // own MaterialSharedAxis transition still animates the screen.
-            runCatching {
-                binding.root.findNavController().navigate(action)
-            }.onFailure {
-                runCatching { activity.findNavController(R.id.fragment_container).navigate(action) }
-            }
-            return true
         }
     }
 }
