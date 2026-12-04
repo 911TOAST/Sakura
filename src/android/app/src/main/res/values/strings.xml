@@ -2190,6 +2190,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="logo_animation_combo">Light sweep + breathe</string>
     <string name="logo_animation_speed">Speed</string>
     <string name="logo_animation_intensity">Intensity</string>
+
+    <string name="private_chip">Private</string>
+    <string name="private_add">Add to private games</string>
+    <string name="private_remove">Remove from private games</string>
+    <string name="private_added">Added to private games</string>
+    <string name="private_removed">Removed from private games</string>
+    <string name="private_unlock_title">Unlock private games</string>
+    <string name="private_unlock_subtitle">Authenticate to show your private games</string>
+    <string name="private_no_auth">Set a screen lock or biometrics to use private games</string>
     <string name="library_titles_hidden">Game titles hidden</string>
     <string name="library_titles_shown">Game titles shown</string>
     <string name="library_background">Library background</string>

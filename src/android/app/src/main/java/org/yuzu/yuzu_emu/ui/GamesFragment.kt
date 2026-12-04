@@ -58,6 +58,9 @@ import info.debatty.java.stringsimilarity.JaroWinkler
 import java.util.Locale
 import androidx.core.content.edit
 import androidx.core.view.doOnNextLayout
+import androidx.core.content.ContextCompat
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -66,6 +69,7 @@ import org.yuzu.yuzu_emu.utils.ArtworkColors
 import org.yuzu.yuzu_emu.utils.BrandAnimation
 import org.yuzu.yuzu_emu.utils.LibraryBackgroundApplier
 import org.yuzu.yuzu_emu.utils.LibraryAppearance
+import org.yuzu.yuzu_emu.utils.PrivateGames
 import org.yuzu.yuzu_emu.utils.UiLayout
 
 class GamesFragment : Fragment() {
@@ -281,11 +285,9 @@ class GamesFragment : Fragment() {
         ) { if (it) scrollToTop() }
 
         gamesViewModel.favTick.collect(viewLifecycleOwner) {
-            if (currentFilter == R.id.filter_favorites ||
-                LibraryAppearance.favoritesFirst(requireContext())
-            ) {
-                filterAndSearch()
-            }
+            // Fired by favorite toggles and private-hiding alike; both can change the list
+            // in any filter mode, so always re-run the filter.
+            filterAndSearch()
         }
 
         gamesViewModel.shouldScrollAfterReload.collect(viewLifecycleOwner) { shouldScroll ->
@@ -433,6 +435,7 @@ class GamesFragment : Fragment() {
 
         // Ambient brand motion once the entrance settles: a light sweep across the wordmark,
         // width-only breathing, and a slow rock on the mark. Transforms and paint only.
+        hasAnimatedEntrance = true
         startBrandMotion()
     }
 
@@ -622,6 +625,8 @@ class GamesFragment : Fragment() {
 
     override fun onPause() {
         super.onPause()
+        // The private shelf never survives the library going to the background.
+        PrivateGames.lock()
         // The brand sweep and sway are infinite animators; keeping them alive while the library
         // is behind another screen is pure per-frame work on the GPU thread.
         pauseBrandAnimation()
@@ -660,6 +665,9 @@ class GamesFragment : Fragment() {
             }
             if (libraryChanged) {
                 filterAndSearch()
+                // Corner/aspect changes apply only at bind time; an identical filtered list is
+                // a no-op diff for ListAdapter, so force a rebind to pick them up.
+                gameAdapter.notifyDataSetChanged()
                 // The logo style/speed/intensity may have changed in Settings.
                 pauseBrandAnimation()
                 if (hasAnimatedEntrance) startBrandMotion()
@@ -776,15 +784,27 @@ class GamesFragment : Fragment() {
             else -> binding.filterChips.check(R.id.filter_all)
         }
         binding.filterChips.setOnCheckedStateChangeListener { _, checkedIds ->
+            // Unchecking the private chip re-locks the shelf and hides it again.
+            if (R.id.filter_private !in checkedIds && currentFilter == R.id.filter_private) {
+                lockPrivateShelf()
+            }
             currentFilter = when (checkedIds.firstOrNull()) {
                 R.id.filter_alphabetical -> R.id.alphabetical
                 R.id.filter_recent -> R.id.filter_recently_played
                 R.id.filter_new -> R.id.filter_recently_added
                 R.id.filter_favorites -> R.id.filter_favorites
+                R.id.filter_private -> if (PrivateGames.isUnlocked()) R.id.filter_private else View.NO_ID
                 else -> View.NO_ID
             }
             preferences.edit { putString(PREF_SORT_TYPE, filterIdToString(currentFilter)) }
             filterAndSearch()
+        }
+
+        // Discreet entry to the private shelf: long-press the library count. Nothing else on the
+        // screen advertises it.
+        binding.libraryCount.setOnLongClickListener {
+            requestPrivateUnlock()
+            true
         }
 
         // Setup the persistent bottom destinations
@@ -810,11 +830,71 @@ class GamesFragment : Fragment() {
         getGamesDirectory.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).data)
     }
 
+    /** Asks the device's screen-lock authentication to reveal the private shelf. */
+    private fun requestPrivateUnlock() {
+        if (PrivateGames.isUnlocked() || _binding == null || !isAdded) return
+        val context = requireContext()
+        val canAuth = BiometricManager.from(context).canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(context, R.string.private_no_auth, Toast.LENGTH_LONG).show()
+            return
+        }
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(context),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (_binding == null || !isAdded) return
+                    PrivateGames.unlock()
+                    binding.filterPrivate.isVisible = true
+                    binding.filterChips.check(R.id.filter_private)
+                    filterAndSearch()
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(getString(R.string.private_unlock_title))
+            .setSubtitle(getString(R.string.private_unlock_subtitle))
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+        prompt.authenticate(info)
+    }
+
+    /** Hides and re-locks the private shelf. */
+    private fun lockPrivateShelf() {
+        PrivateGames.lock()
+        if (_binding != null) {
+            binding.filterPrivate.isVisible = false
+        }
+        if (currentFilter == R.id.filter_private) {
+            currentFilter = View.NO_ID
+            preferences.edit { putString(PREF_SORT_TYPE, filterIdToString(currentFilter)) }
+            if (_binding != null) {
+                binding.filterChips.check(R.id.filter_all)
+            }
+            filterAndSearch()
+        }
+    }
+
     private fun resetLibraryFilters() {
         currentFilter = View.NO_ID
         preferences.edit { putString(PREF_SORT_TYPE, filterIdToString(currentFilter)) }
         binding.filterChips.check(R.id.filter_all)
         binding.searchText.setText("")
+        // The empty-state escape hatch must be able to recover from every customization that
+        // can empty the list, or the user is stuck with an empty library.
+        preferences.edit {
+            putBoolean(LibraryAppearance.PREF_FAVORITES_FIRST, false)
+            putBoolean(LibraryAppearance.PREF_HIDE_PLAYED, false)
+        }
+        PrivateGames.lock()
+        binding.filterChips.removeView(binding.filterPrivate)
         filterAndSearch()
     }
 
@@ -921,6 +1001,7 @@ class GamesFragment : Fragment() {
         R.id.filter_recently_played -> "recently_played"
         R.id.filter_recently_added -> "recently_added"
         R.id.filter_favorites -> "favorites"
+        // The private shelf is a transient view, never a persisted sort.
         else -> "none"
     }
 
@@ -936,8 +1017,24 @@ class GamesFragment : Fragment() {
         val recentCutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
         var working = baseList
 
+        // Private games: on the private shelf only, invisible in every other view. The shelf
+        // needs an active unlock; without one the filter falls back to the normal library.
+        val privateMode = currentFilter == R.id.filter_private
+        if (privateMode && !PrivateGames.isUnlocked()) {
+            currentFilter = View.NO_ID
+            binding.filterChips.check(R.id.filter_all)
+        } else if (privateMode) {
+            working = working.filter { PrivateGames.isPrivate(requireContext(), it.path) }
+        } else {
+            working = working.filter { !PrivateGames.isPrivate(requireContext(), it.path) }
+        }
+
         // User customizations (Settings > Library customization), applied to every sort/filter.
-        if (LibraryAppearance.hidePlayed(requireContext())) {
+        // The "recently played" chip keeps only games played within the cutoff, so stripping
+        // them here would always produce an empty list; skip the pre-filter for that chip.
+        if (LibraryAppearance.hidePlayed(requireContext()) &&
+            currentFilter != R.id.filter_recently_played
+        ) {
             working = working.filter {
                 preferences.getLong(it.keyLastPlayedTime, 0L) <= recentCutoff
             }

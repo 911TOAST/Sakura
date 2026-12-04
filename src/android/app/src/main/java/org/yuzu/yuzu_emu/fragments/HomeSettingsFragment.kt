@@ -633,7 +633,7 @@ class HomeSettingsFragment : Fragment() {
             else -> binding.radioLogoShimmer.isChecked = true
         }
 
-        val speed = (LibraryAppearance.logoSpeed(context) * 100f).toInt()
+        val speed = Math.round(LibraryAppearance.logoSpeed(context) * 100f)
         binding.sliderLogoSpeed.value = speed.coerceIn(50, 200).toFloat()
         binding.sliderLogoSpeed.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
@@ -642,7 +642,7 @@ class HomeSettingsFragment : Fragment() {
             }
         }
 
-        val intensity = (LibraryAppearance.logoIntensity(context) * 100f).toInt()
+        val intensity = Math.round(LibraryAppearance.logoIntensity(context) * 100f)
         binding.sliderLogoIntensity.value = intensity.coerceIn(10, 150).toFloat()
         binding.sliderLogoIntensity.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {

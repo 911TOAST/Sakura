@@ -468,6 +468,12 @@ class MainActivity : SakuraActivity() {
     }
 
     override fun onDestroy() {
+        // A visible non-DialogFragment dialog at destroy time leaks its window; the download
+        // progress is recreated by the next progress callback on the new instance.
+        progressDialog?.dismiss()
+        progressDialog = null
+        progressBar = null
+        progressMessage = null
         EmulationActivity.stopForegroundService(this)
         super.onDestroy()
     }

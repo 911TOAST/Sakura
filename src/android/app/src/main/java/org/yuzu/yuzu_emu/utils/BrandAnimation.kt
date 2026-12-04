@@ -39,6 +39,15 @@ object BrandAnimation {
      */
     private val shimmers = WeakHashMap<TextView, Shimmer>()
 
+    /** One running sweep (or a pending one). Kept so a second start, detach or cancel restores. */
+    private data class Shimmer(
+        val animator: ValueAnimator? = null,
+        val shader: Shader? = null,
+        val originalColor: Int = 0,
+        val detachListener: View.OnAttachStateChangeListener? = null,
+        val pending: Runnable? = null
+    )
+
     /**
      * Sweeps a light band across the text. Height never changes; only the paint shader moves.
      *
@@ -48,15 +57,26 @@ object BrandAnimation {
      */
     fun startShimmer(view: TextView, duration: Long = 2600L) {
         stopShimmer(view)
-        view.post { beginShimmer(view, duration) }
+        // Register the pending sweep immediately so a stopShimmer that lands before the deferred
+        // begin cancels it: otherwise an infinite animator could start on a paused screen.
+        val entry = Shimmer(null, null, view.currentTextColor, null, null)
+        shimmers[view] = entry
+        if (view.isAttachedToWindow && view.width > 0) {
+            beginShimmer(view, duration)
+        } else {
+            val pending = Runnable { beginShimmer(view, duration) }
+            shimmers[view] = entry.copy(pending = pending)
+            view.post(pending)
+        }
     }
 
     /** Restores the plain text colour and removes the shader for good. Safe to call twice. */
     fun stopShimmer(view: TextView) {
         val shimmer = shimmers.remove(view) ?: return
-        shimmer.animator.cancel()
-        view.removeOnAttachStateChangeListener(shimmer.detachListener)
-        if (view.paint.shader === shimmer.shader) {
+        shimmer.pending?.let { view.removeCallbacks(it) }
+        shimmer.detachListener?.let { view.removeOnAttachStateChangeListener(it) }
+        shimmer.animator?.cancel()
+        if (shimmer.shader != null && view.paint.shader === shimmer.shader) {
             view.paint.shader = null
         }
         view.setTextColor(shimmer.originalColor)
@@ -68,9 +88,12 @@ object BrandAnimation {
         // the gradient sane and avoids parking an animator on a zero-width view.
         val width = view.width.toFloat()
         if (width <= 0f || !view.isAttachedToWindow) {
+            shimmers.remove(view)
             return
         }
-        if (shimmers.containsKey(view)) {
+        // A stopShimmer between the post and here must have already torn the entry down.
+        val pendingEntry = shimmers[view] ?: return
+        if (pendingEntry.animator != null) {
             return
         }
 
@@ -79,7 +102,7 @@ object BrandAnimation {
             view, com.google.android.material.R.attr.colorOnSurface
         )
         val highlight = MaterialColors.getColor(
-            view, com.google.android.material.R.attr.colorPrimary
+            view, androidx.appcompat.R.attr.colorPrimary
         )
 
         // The gradient starts just left of the text and is translated across it.
@@ -118,7 +141,7 @@ object BrandAnimation {
             }
         }
 
-        shimmers[view] = Shimmer(animator, shader, originalColor, detachListener)
+        shimmers[view] = Shimmer(animator, shader, originalColor, detachListener, null)
         view.addOnAttachStateChangeListener(detachListener)
         animator.start()
     }

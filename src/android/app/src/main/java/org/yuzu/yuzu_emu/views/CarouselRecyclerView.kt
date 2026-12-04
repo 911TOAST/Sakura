@@ -59,13 +59,19 @@ class CarouselRecyclerView @JvmOverloads constructor(
 
     private val carouselAdapterObserver = object : RecyclerView.AdapterDataObserver() {
         override fun onChanged() {
-            if (!pendingScrollAfterReload) return
+            if (pendingScrollAfterReload) {
                 doOnNextLayout {
                     refreshView()
                     pendingScrollAfterReload = false
                 }
+            } else if (isCarouselMode) {
+                // Any notifyDataSetChanged (hide-titles toggle, card-size change) rebinds visible
+                // carousel cards to alpha/scale 0; restore the border scaling even without a
+                // pending scroll, or the whole row goes invisible.
+                doOnNextLayout { refreshView() }
             }
         }
+    }
 
     private val isCarouselMode: Boolean
         get() {

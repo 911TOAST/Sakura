@@ -36,6 +36,7 @@ import org.yuzu.yuzu_emu.model.Game
 import org.yuzu.yuzu_emu.model.GamesViewModel
 import org.yuzu.yuzu_emu.utils.GameIconUtils
 import org.yuzu.yuzu_emu.utils.LibraryAppearance
+import org.yuzu.yuzu_emu.utils.PrivateGames
 import org.yuzu.yuzu_emu.utils.FavStore
 import org.yuzu.yuzu_emu.utils.SuyuMotion
 import org.yuzu.yuzu_emu.utils.UiLayout
@@ -458,6 +459,10 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 }
 
                 activity.lifecycleScope.launch {
+                    // Private games must never advertise themselves on the home screen.
+                    if (PrivateGames.isPrivate(YuzuApplication.appContext, game.path)) {
+                        return@launch
+                    }
                     withContext(Dispatchers.IO) {
                         val shortcut =
                             ShortcutInfoCompat.Builder(YuzuApplication.appContext, game.path)
@@ -511,9 +516,11 @@ class GameAdapter(private val activity: AppCompatActivity) :
         fun onLongClick(game: Game): Boolean {
             val popup = PopupMenu(activity, binding.root)
             val fav = FavStore.has(game.path)
+            val isPrivate = PrivateGames.isPrivate(YuzuApplication.appContext, game.path)
             popup.menu.add(0, 1, 0, R.string.game_properties)
             popup.menu.add(0, 2, 1, if (fav) R.string.unpin_favorite else R.string.pin_favorite)
-            popup.menu.add(0, 3, 2, R.string.recompile_gpu).isEnabled = game.programIdHex != "0"
+            popup.menu.add(0, 4, 2, if (isPrivate) R.string.private_remove else R.string.private_add)
+            popup.menu.add(0, 3, 3, R.string.recompile_gpu).isEnabled = game.programIdHex != "0"
             popup.setOnMenuItemClickListener { item ->
                 when (item.itemId) {
                     1 -> {
@@ -532,6 +539,25 @@ class GameAdapter(private val activity: AppCompatActivity) :
                     }
                     3 -> {
                         confirmGpuRecompile(game)
+                        true
+                    }
+                    4 -> {
+                        // Hiding a game also pulls its launcher shortcut; private games never
+                        // advertise themselves outside the library.
+                        val nowPrivate = !isPrivate
+                        PrivateGames.setPrivate(YuzuApplication.appContext, game.path, nowPrivate)
+                        if (nowPrivate) {
+                            ShortcutManagerCompat.removeDynamicShortcuts(
+                                YuzuApplication.appContext,
+                                listOf(game.path)
+                            )
+                        }
+                        Toast.makeText(
+                            YuzuApplication.appContext,
+                            if (nowPrivate) R.string.private_added else R.string.private_removed,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        ViewModelProvider(activity)[GamesViewModel::class.java].bumpFavorites()
                         true
                     }
                     else -> false
