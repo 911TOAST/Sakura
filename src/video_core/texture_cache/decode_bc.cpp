@@ -90,20 +90,15 @@ void DecompressBlocks(std::span<const u8> input, std::span<u8> output, BufferIma
     const u32 block_width = (std::min)(width, BLOCK_SIZE);
     const u32 block_height = (std::min)(height, BLOCK_SIZE);
     const u32 pitch = width * out_bpp;
-    // Bounds-check the whole pass up front: a malformed or truncated guest copy must never
-    // walk past the staging buffer (OOM reads here showed up as GPU-thread SIGSEGVs).
-    const size_t input_needed =
-        static_cast<size_t>(depth) *
-        ((height + block_height - 1) / block_height) * copy.buffer_row_length * block_size /
-        block_width;
+    // Output must always fit exactly; input may legitimately be shorter than the full padded
+    // block grid (sub-copies with padded row pitch), so it is checked per block below and the
+    // undecodable tail is zero-filled instead of being read out of bounds.
     const size_t output_needed =
         static_cast<size_t>(depth) * ((height + block_height - 1) / block_height) *
         ((width + block_width - 1) / block_width) * block_width * out_bpp;
-    if (input.size() < input_needed || output.size() < output_needed) {
-        LOG_WARNING(HW_GPU,
-                    "BCn decode skipped: buffer too small (in {} < {}, out {} < {}) for format {}",
-                    input.size(), input_needed, output.size(), output_needed,
-                    static_cast<u32>(pixel_format));
+    if (output.size() < output_needed) {
+        LOG_WARNING(HW_GPU, "BCn decode skipped: output too small ({} < {}) for format {}",
+                    output.size(), output_needed, static_cast<u32>(pixel_format));
         // Zero the destination so a skipped decode cannot upload stale staging-buffer garbage
         // as texture data downstream.
         std::memset(output.data(), 0, output.size());
@@ -118,6 +113,12 @@ void DecompressBlocks(std::span<const u8> input, std::span<u8> output, BufferIma
             for (u32 x = 0; x < width; x += block_width) {
                 const u8* src = input.data() + src_offset;
                 u8* const dst = output.data() + dst_offset;
+                if (src_offset + block_size > input.size()) [[unlikely]] {
+                    // Truncated input (padded sub-copy): decode nothing further and zero the
+                    // remaining output so no stale staging data is uploaded as texture data.
+                    std::memset(output.data() + dst_offset, 0, output.size() - dst_offset);
+                    return;
+                }
                 if constexpr (IsSigned(pixel_format)) {
                     decompress(src, dst, x, y, width, height, is_signed);
                 } else {
