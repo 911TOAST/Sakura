@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -108,6 +109,7 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
                     onPinToggled = { toggleFavorite() },
                     isPrivate = { PrivateGames.isPrivate(YuzuApplication.appContext, gamePath) },
                     onPrivateToggled = { togglePrivate() },
+                    onPlay = { launchGame() },
                     onProperties = { openProperties() },
                     onRecompile = { confirmRecompile() }
                 )
@@ -210,6 +212,17 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
         bumpLibrary()
     }
 
+    private fun launchGame() {
+        val target = resolveGame() ?: return dismiss()
+        PreferenceManager.getDefaultSharedPreferences(YuzuApplication.appContext)
+            .edit()
+            .putLong(target.keyLastPlayedTime, System.currentTimeMillis())
+            .apply()
+        val action = HomeNavigationDirections.actionGlobalEmulationActivity(target, true)
+        dismiss()
+        runCatching { findNavController().navigate(action) }
+    }
+
     private fun openProperties() {
         val target = resolveGame() ?: return dismiss()
         val action = HomeNavigationDirections.actionGlobalPerGamePropertiesFragment(target)
@@ -294,6 +307,7 @@ private fun GameContextMenuContent(
     onPinToggled: () -> Boolean,
     isPrivate: () -> Boolean,
     onPrivateToggled: () -> Boolean,
+    onPlay: () -> Unit,
     onProperties: () -> Unit,
     onRecompile: () -> Unit
 ) {
@@ -338,6 +352,24 @@ private fun GameContextMenuContent(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 2.dp)
         )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // The primary action sits above configuration so launching is always one tap away.
+        Button(
+            onClick = onPlay,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_play),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = stringResource(R.string.play))
+        }
 
         Spacer(modifier = Modifier.height(16.dp))
 
