@@ -80,11 +80,11 @@ using VideoCommon::FileEnvironment;
 using VideoCommon::GenericEnvironment;
 using VideoCommon::GraphicsEnvironment;
 
-constexpr u32 CACHE_VERSION = 23; // bumped with SPIRV_CACHE_VERSION: fragment-scoped fast-math, tightened relaxed-precision rules, gather-PCF manual shadow compare
+constexpr u32 CACHE_VERSION = 24; // bumped with SPIRV_CACHE_VERSION: vendor-compat SPIR-V patches (zero-init VS outputs, Invariant Position, Inf/NaN preserve)
 constexpr std::array<char, 8> VULKAN_CACHE_MAGIC_NUMBER{'y', 'u', 'z', 'u', 'v', 'k', 'c', 'h'};
 
 constexpr u32 SPIRV_CACHE_MAGIC = 0x43565053; // "SPVC"
-constexpr u32 SPIRV_CACHE_VERSION = 8; // bumped: fragment-scoped fast-math, tightened relaxed-precision selection, 4-tap gather PCF manual shadow compare
+constexpr u32 SPIRV_CACHE_VERSION = 9; // bumped: vendor-compat SPIR-V patches (zero-init VS outputs, Invariant Position, Inf/NaN preserve)
 constexpr size_t MAX_CACHED_STAGES = 5;
 constexpr size_t MAX_CACHED_SPIRV_WORDS = 16 * 1024 * 1024 / sizeof(u32);
 constexpr size_t MAX_CACHED_PAYLOAD_SIZE = 64 * 1024 * 1024;
@@ -1700,6 +1700,9 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipelineFromCache
         if (IsElidedGeometryStageMarker(cached[stage]->spirv)) {
             continue;
         }
+        // SPIR-V deserialized from disk may predate the vendor-compat patches; the passes are
+        // idempotent, so patch it here as well (no-op for entries already patched).
+        ApplySpirvCompatPatches(device, Shader::Stage::StageFromIndex(stage), cached[stage]->spirv);
         modules[stage] = BuildShader(device, cached[stage]->spirv);
         device.SaveShader(cached[stage]->spirv);
         stage_infos[stage] = cached[stage]->info;
@@ -1861,6 +1864,8 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipelineFromCache(
     if (!DeserializeCachedStages(payload, shader_cache_salt, cached) || !cached[0]) {
         return nullptr;
     }
+    // See the graphics path: cached SPIR-V may predate the vendor-compat patches.
+    ApplySpirvCompatPatches(device, Shader::Stage::Compute, cached[0]->spirv);
     vk::ShaderModule spv_module{BuildShader(device, cached[0]->spirv)};
     device.SaveShader(cached[0]->spirv);
     Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};

@@ -108,7 +108,8 @@ bool ZeroInitVertexOutputs(std::span<const u32> in, std::vector<u32>& out) {
 }
 
 // Decorates the Position built-in Invariant in vertex shaders, so a depth pre-pass and the
-// colour pass that tests EQUAL against its depth agree bit-for-bit on the position.
+// colour pass that tests EQUAL against its depth agree bit-for-bit on the position. Idempotent:
+// ids already decorated Invariant are left alone.
 bool MakePositionInvariant(std::span<const u32> in, std::vector<u32>& out) {
     if (in.size() < 5) {
         return false;
@@ -118,26 +119,34 @@ bool MakePositionInvariant(std::span<const u32> in, std::vector<u32>& out) {
         return false;
     }
     bool vertex = false;
+    std::vector<u32> already_invariant;
     for (const Inst& n : insts) {
+        const u32* w = &in[n.at];
         if (n.op == OpEntryPointOp && n.len >= 3 && in[n.at + 1] == ModelVertex) {
             vertex = true;
-            break;
+        } else if (n.op == OpDecorate && n.len == 3 && w[2] == DecorationInvariant) {
+            already_invariant.push_back(w[1]);
         }
     }
     if (!vertex) {
         return false;
     }
+    const auto is_invariant = [&](u32 id) {
+        return std::find(already_invariant.begin(), already_invariant.end(), id) !=
+               already_invariant.end();
+    };
     out.assign(in.begin(), in.begin() + 5);
     bool changed = false;
     for (const Inst& n : insts) {
         const u32* w = &in[n.at];
         out.insert(out.end(), in.begin() + static_cast<long>(n.at),
                    in.begin() + static_cast<long>(n.at + n.len));
-        if (n.op == OpDecorate && n.len == 4 && w[2] == DecorationBuiltIn && w[3] == BuiltInPosition) {
+        if (n.op == OpDecorate && n.len == 4 && w[2] == DecorationBuiltIn &&
+            w[3] == BuiltInPosition && !is_invariant(w[1])) {
             out.insert(out.end(), {(3u << 16) | OpDecorate, w[1], DecorationInvariant});
             changed = true;
         } else if (n.op == OpMemberDecorate && n.len == 5 && w[3] == DecorationBuiltIn &&
-                   w[4] == BuiltInPosition) {
+                   w[4] == BuiltInPosition && !is_invariant(w[1])) {
             out.insert(out.end(), {(4u << 16) | OpMemberDecorate, w[1], w[2], DecorationInvariant});
             changed = true;
         }
@@ -157,12 +166,18 @@ bool PreserveInfNan(std::span<const u32> in, std::vector<u32>& out) {
     }
     size_t after_cap = 0, after_ext = 0, after_mode = 0;
     u32 entry = 0;
+    bool already_present = false;
     for (const Inst& n : insts) {
         const u32* w = &in[n.at];
         if (n.op == OpCapabilityOp) {
             after_cap = n.at + n.len;
+            already_present |= w[1] == CapSignedZeroInfNanPreserve;
         } else if (n.op == OpExtensionOp) {
             after_ext = n.at + n.len;
+            // "SPV_KHR_float_controls" is 6 literal words (22 chars + nul, padded).
+            static constexpr char kFloatControls[] = "SPV_KHR_float_controls";
+            already_present |= n.len == 7 &&
+                               std::memcmp(&in[n.at + 1], kFloatControls, sizeof kFloatControls) == 0;
         } else if (n.op == OpEntryPointOp) {
             if (entry == 0) {
                 entry = w[2];
@@ -170,10 +185,11 @@ bool PreserveInfNan(std::span<const u32> in, std::vector<u32>& out) {
             after_mode = std::max(after_mode, n.at + n.len);
         } else if (n.op == OpExecutionModeOp) {
             after_mode = std::max(after_mode, n.at + n.len);
+            already_present |= w[2] == ModeSignedZeroInfNanPreserve;
         }
     }
-    if (entry == 0 || after_cap == 0 || after_mode == 0) {
-        return false;
+    if (entry == 0 || after_cap == 0 || after_mode == 0 || already_present) {
+        return false; // malformed, or the request is already in the module
     }
     if (after_ext == 0) {
         after_ext = after_cap; // extensions follow the capabilities
