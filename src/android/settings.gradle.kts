@@ -18,6 +18,8 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // TeamNewPipe's extractor (YouTube Music stream resolution), distributed via JitPack.
+        maven("https://jitpack.io")
     }
 }
 

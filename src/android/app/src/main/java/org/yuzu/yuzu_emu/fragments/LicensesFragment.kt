@@ -49,6 +49,13 @@ class LicensesFragment : Fragment() {
 
         val licenses = listOf(
             License(
+                R.string.license_newpipe_extractor,
+                R.string.license_newpipe_extractor_description,
+                R.string.license_newpipe_extractor_link,
+                R.string.license_newpipe_extractor_copyright,
+                R.string.license_newpipe_extractor_text
+            ),
+            License(
                 R.string.license_fidelityfx_fsr,
                 R.string.license_fidelityfx_fsr_description,
                 R.string.license_fidelityfx_fsr_link,

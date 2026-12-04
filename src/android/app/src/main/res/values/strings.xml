@@ -1638,6 +1638,26 @@
 
     <!-- Licenses screen strings -->
     <string name="licenses">Licenses</string>
+    <string name="license_newpipe_extractor" translatable="false">NewPipeExtractor</string>
+    <string name="license_newpipe_extractor_description">YouTube / YouTube Music stream resolution, by TeamNewPipe</string>
+    <string name="license_newpipe_extractor_link" translatable="false">https://github.com/TeamNewPipe/NewPipeExtractor</string>
+    <string name="license_newpipe_extractor_copyright" translatable="false">Copyright © TeamNewPipe and contributors</string>
+    <string name="license_newpipe_extractor_text" translatable="false">
+GNU GENERAL PUBLIC LICENSE, Version 3, 29 June 2007.
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see https://www.gnu.org/licenses/.
+    </string>
     <string name="license_fidelityfx_fsr" translatable="false">FidelityFX-FSR</string>
     <string name="license_fidelityfx_fsr_description">High-quality upscaling from AMD</string>
     <string name="license_fidelityfx_fsr_link" translatable="false">https://github.com/GPUOpen-Effects/FidelityFX-FSR</string>
@@ -2199,6 +2219,22 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="private_unlock_title">Unlock private games</string>
     <string name="private_unlock_subtitle">Authenticate to show your private games</string>
     <string name="private_no_auth">Set a screen lock or biometrics to use private games</string>
+
+    <string name="play_music_title">Play-time music</string>
+    <string name="music_pick_folder">Pick music folder</string>
+    <string name="music_search">Search YouTube Music</string>
+    <string name="music_search_title">Search YouTube Music</string>
+    <string name="music_search_hint">Song or artist</string>
+    <string name="music_search_action">Search</string>
+    <string name="music_searching">Searching…</string>
+    <string name="music_no_results">No results</string>
+    <string name="music_results_title">Results</string>
+    <string name="music_stream_error">Could not play that track</string>
+    <string name="music_previous">Previous track</string>
+    <string name="music_next">Next track</string>
+    <string name="music_play_pause">Play or pause</string>
+    <string name="music_no_folder">Pick a folder or search</string>
+    <string name="music_paused">Paused</string>
     <string name="library_titles_hidden">Game titles hidden</string>
     <string name="library_titles_shown">Game titles shown</string>
     <string name="library_background">Library background</string>

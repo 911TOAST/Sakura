@@ -231,6 +231,17 @@
                 android:focusable="false"
                 android:visibility="gone" />
 
+
+            <!-- Play-time music pill: slim transport for a user-picked folder of tunes, played
+                 over the game audio. Hidden until music is enabled. -->
+            <org.yuzu.yuzu_emu.overlay.MusicPillView
+                android:id="@+id/music_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:layout_marginEnd="@dimen/spacing_large"
+                android:layout_marginTop="@dimen/spacing_large"
+                android:visibility="gone" />
         </FrameLayout>
 
         <!-- Freeze overlay: shown when the watchdog detects the game stopped producing frames.
