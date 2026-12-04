@@ -14,6 +14,8 @@ import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -329,6 +333,8 @@ private fun GameContextMenuContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
             .padding(horizontal = 24.dp)
             .padding(top = 8.dp, bottom = 24.dp)
     ) {
@@ -384,14 +390,11 @@ private fun GameContextMenuContent(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Headline for the whole sheet: these actions configure how THIS game launches.
-        Text(
-            text = stringResource(R.string.game_settings_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-
+        // Settings group: per-game configuration.
+        GameSectionHeader(text = stringResource(R.string.game_settings_title))
         GameActionRow(
             iconRes = R.drawable.ic_settings,
             title = stringResource(R.string.game_properties),
@@ -399,6 +402,12 @@ private fun GameContextMenuContent(
             onClick = onProperties
         )
 
+        Spacer(modifier = Modifier.height(8.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Library group: how the game appears in the shelf.
+        GameSectionHeader(text = stringResource(R.string.game_library_section))
         GameActionRow(
             iconRes = if (pinned) {
                 R.drawable.ic_m3_favorite
@@ -438,6 +447,12 @@ private fun GameContextMenuContent(
             onClick = { hidden = onPrivateToggled() }
         )
 
+        Spacer(modifier = Modifier.height(8.dp))
+        HorizontalDivider()
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Maintenance group: heavy, cache-related actions.
+        GameSectionHeader(text = stringResource(R.string.game_maintenance_section))
         GameActionRow(
             iconRes = R.drawable.ic_refresh,
             title = stringResource(R.string.recompile_gpu),
@@ -498,6 +513,17 @@ private fun GameContextMenuContent(
             }
         )
     }
+}
+
+/** Small group label that separates launch, settings, library and maintenance actions. */
+@Composable
+private fun GameSectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+    )
 }
 
 /**

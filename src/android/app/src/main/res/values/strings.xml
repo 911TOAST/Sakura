@@ -334,6 +334,8 @@
     <string name="favorite_added">Added to favorites</string>
     <string name="favorite_removed">Removed from favorites</string>
     <string name="game_settings_title">Game settings</string>
+    <string name="game_library_section">Library</string>
+    <string name="game_maintenance_section">Maintenance</string>
     <string name="game_properties">Properties</string>
     <string name="game_properties_description">Per-game settings, add-ons, metadata and play time.</string>
     <string name="recompile_gpu">Recompile shaders</string>
