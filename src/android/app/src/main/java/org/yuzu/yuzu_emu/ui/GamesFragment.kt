@@ -573,6 +573,21 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
                     else -> R.drawable.ic_m3_grid_view
                 }
             )
+            val viewNameRes = when (savedViewType) {
+                GameAdapter.VIEW_TYPE_GRID -> R.string.view_name_grid
+                GameAdapter.VIEW_TYPE_GRID_COMPACT -> R.string.view_name_compact_grid
+                GameAdapter.VIEW_TYPE_LIST -> R.string.view_name_list
+                GameAdapter.VIEW_TYPE_CAROUSEL -> R.string.view_name_carousel
+                GameAdapter.VIEW_TYPE_CINEMA -> R.string.view_name_cinema
+                GameAdapter.VIEW_TYPE_LANDSCAPE_SHOWCASE -> R.string.view_name_showcase
+                else -> R.string.view_name_grid
+            }
+            val viewDescription = getString(
+                R.string.home_change_view_current,
+                getString(viewNameRes)
+            )
+            binding.viewButton.contentDescription = viewDescription
+            binding.viewButton.tooltipText = viewDescription
             // Raw M3 emphasis swap for the view-mode glyph.
             binding.viewIcon.animate().cancel()
             binding.viewIcon.scaleX = 0.75f

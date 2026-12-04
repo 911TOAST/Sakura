@@ -315,6 +315,13 @@
     <string name="empty_gamelist">No files were found or no game directory has been selected yet.</string>
     <string name="home_library_eyebrow">GAME LIBRARY</string>
     <string name="home_change_view">Change library view</string>
+    <string name="home_change_view_current">Change library view. Current: %1$s</string>
+    <string name="view_name_grid">grid</string>
+    <string name="view_name_compact_grid">compact grid</string>
+    <string name="view_name_list">list</string>
+    <string name="view_name_carousel">carousel</string>
+    <string name="view_name_cinema">cinema</string>
+    <string name="view_name_showcase">landscape showcase</string>
     <string name="home_filter_games">Filter games</string>
     <string name="home_clear_search">Clear search</string>
     <string name="home_library">Library</string>
