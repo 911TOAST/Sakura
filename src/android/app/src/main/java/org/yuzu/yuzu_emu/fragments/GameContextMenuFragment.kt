@@ -3,6 +3,7 @@
 
 package org.yuzu.yuzu_emu.fragments
 
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -11,11 +12,14 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentManager
@@ -58,6 +63,24 @@ import androidx.preference.PreferenceManager
 import java.io.File
 
 /**
+ * Turns a SAF content URI (or a plain path) into the file name shown under the game title.
+ * Content URIs percent-encode the document id, so the segment is decoded before the final path
+ * component is taken.
+ */
+private fun decodeFileName(path: String): String {
+    if (path.isBlank()) return path
+    return runCatching {
+        val uri = Uri.parse(path)
+        val raw = uri.lastPathSegment ?: uri.path ?: path
+        Uri.decode(raw)
+            .substringAfterLast('/')
+            .substringAfterLast('\\')
+            .substringAfterLast(':')
+            .ifBlank { raw.substringAfterLast('/') }
+    }.getOrDefault(path.substringAfterLast('/'))
+}
+
+/**
  * Material 3 game options bottom sheet, rendered in Compose. The fragment stays as the entry
  * point (long-press on a library card) so navigation and lifecycle handling are unchanged; the
  * visible content is built by [GameContextMenuContent] below.
@@ -65,6 +88,7 @@ import java.io.File
 class GameContextMenuFragment : BottomSheetDialogFragment() {
     private val gamePath by lazy { requireArguments().getString(ARG_PATH) ?: "" }
     private val gameTitle by lazy { requireArguments().getString(ARG_TITLE) ?: "" }
+    private val gameFileName by lazy { decodeFileName(gamePath) }
 
     private var game: Game? = null
 
@@ -78,6 +102,7 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
             SuyuM3Theme {
                 GameContextMenuContent(
                     gameTitle = gameTitle,
+                    gameFileName = gameFileName,
                     gamePath = gamePath,
                     isPinned = { FavStore.has(gamePath) },
                     onPinToggled = { toggleFavorite() },
@@ -263,6 +288,7 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
 @Composable
 private fun GameContextMenuContent(
     gameTitle: String,
+    gameFileName: String,
     gamePath: String,
     isPinned: () -> Boolean,
     onPinToggled: () -> Boolean,
@@ -280,6 +306,41 @@ private fun GameContextMenuContent(
             .padding(horizontal = 24.dp)
             .padding(top = 8.dp, bottom = 24.dp)
     ) {
+        // Drag handle: the sheet is dismissible by dragging, so advertise that affordance.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(32.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
+            )
+        }
+
+        // Game identity: the friendly title first, then the underlying file name.
+        Text(
+            text = gameTitle,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = gameFileName,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
         // Headline for the whole sheet: these actions configure how THIS game launches.
         Text(
             text = stringResource(R.string.game_settings_title),
