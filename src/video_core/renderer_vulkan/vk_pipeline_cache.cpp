@@ -1702,7 +1702,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipelineFromCache
         }
         // SPIR-V deserialized from disk may predate the vendor-compat patches; the passes are
         // idempotent, so patch it here as well (no-op for entries already patched).
-        ApplySpirvCompatPatches(device, Shader::Stage::StageFromIndex(stage), cached[stage]->spirv);
+        ApplySpirvCompatPatches(device, Shader::StageFromIndex(stage), cached[stage]->spirv);
         modules[stage] = BuildShader(device, cached[stage]->spirv);
         device.SaveShader(cached[stage]->spirv);
         stage_infos[stage] = cached[stage]->info;
