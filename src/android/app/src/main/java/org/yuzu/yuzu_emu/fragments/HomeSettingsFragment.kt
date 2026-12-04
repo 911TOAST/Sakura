@@ -44,6 +44,7 @@ import org.yuzu.yuzu_emu.adapters.HomeSettingAdapter
 import org.yuzu.yuzu_emu.databinding.FragmentHomeSettingsBinding
 import org.yuzu.yuzu_emu.features.DocumentProvider
 import org.yuzu.yuzu_emu.features.dashboard.PerfDashboardActivity
+import org.yuzu.yuzu_emu.features.music.MusicActivity
 import org.yuzu.yuzu_emu.features.dashboard.showTweaksSheet
 import org.yuzu.yuzu_emu.features.stats.PlaytimeStatsActivity
 import org.yuzu.yuzu_emu.features.fetcher.SpacingItemDecoration
@@ -184,6 +185,19 @@ class HomeSettingsFragment : Fragment() {
                     {
                         startActivity(
                             Intent(requireContext(), PlaytimeStatsActivity::class.java)
+                        )
+                    }
+                )
+            )
+            // Play-time music lives in the menu, not over the game: search, queue and transport.
+            add(
+                HomeSetting(
+                    R.string.play_music_title,
+                    R.string.play_music_description,
+                    R.drawable.ic_m3_music_note,
+                    {
+                        startActivity(
+                            Intent(requireContext(), MusicActivity::class.java)
                         )
                     }
                 )
@@ -482,7 +496,7 @@ class HomeSettingsFragment : Fragment() {
         binding.textCornerLabel.text = if (corner == 0) {
             getString(R.string.library_card_corner_follow)
         } else {
-            "${getString(R.string.library_card_corner)} â€” ${corner}dp"
+            "${getString(R.string.library_card_corner)} — ${corner}dp"
         }
         binding.sliderCorner.addOnChangeListener { _, value, fromUser ->
             if (!fromUser) return@addOnChangeListener
@@ -490,7 +504,7 @@ class HomeSettingsFragment : Fragment() {
             binding.textCornerLabel.text = if (dp == 0) {
                 getString(R.string.library_card_corner_follow)
             } else {
-                "${getString(R.string.library_card_corner)} â€” ${dp}dp"
+                "${getString(R.string.library_card_corner)} — ${dp}dp"
             }
         }
 
@@ -547,7 +561,7 @@ class HomeSettingsFragment : Fragment() {
         binding.sliderCardSize.addOnChangeListener { _, value, fromUser ->
             if (fromUser) label(
                 binding.textCardSizeLabel,
-                getString(R.string.carousel_card_size) + " â€” %d%%",
+                getString(R.string.carousel_card_size) + " — %d%%",
                 value.toInt()
             )
         }
@@ -560,7 +574,7 @@ class HomeSettingsFragment : Fragment() {
         binding.sliderOverlap.addOnChangeListener { _, value, fromUser ->
             if (fromUser) label(
                 binding.textOverlapLabel,
-                getString(R.string.carousel_overlap) + " â€” %d%%",
+                getString(R.string.carousel_overlap) + " — %d%%",
                 value.toInt()
             )
         }
@@ -638,7 +652,7 @@ class HomeSettingsFragment : Fragment() {
         binding.sliderLogoSpeed.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
                 binding.textLogoSpeedLabel.text =
-                    getString(R.string.logo_animation_speed) + " â€” ${value.toInt()}%"
+                    getString(R.string.logo_animation_speed) + " — ${value.toInt()}%"
             }
         }
 
@@ -647,7 +661,7 @@ class HomeSettingsFragment : Fragment() {
         binding.sliderLogoIntensity.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
                 binding.textLogoIntensityLabel.text =
-                    getString(R.string.logo_animation_intensity) + " â€” ${value.toInt()}%"
+                    getString(R.string.logo_animation_intensity) + " — ${value.toInt()}%"
             }
         }
 

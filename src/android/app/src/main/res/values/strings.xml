@@ -2247,6 +2247,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="private_lock_subtitle">Confirm with your fingerprint or screen lock to hide this game</string>
 
     <string name="play_music_title">Play-time music</string>
+    <string name="play_music_description">Search YouTube Music or pick a folder of tunes to play over your games</string>
     <string name="music_pick_folder">Pick music folder</string>
     <string name="music_search">Search YouTube Music</string>
     <string name="music_search_title">Search YouTube Music</string>
@@ -2255,12 +2256,15 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="music_searching">Searching…</string>
     <string name="music_no_results">No results</string>
     <string name="music_results_title">Results</string>
+    <string name="music_queue">Queue</string>
+    <string name="music_loading">Loading…</string>
+    <string name="music_from_youtube">YouTube Music</string>
+    <string name="music_from_folder">From your folder</string>
     <string name="music_stream_error">Could not play that track</string>
     <string name="music_previous">Previous track</string>
     <string name="music_next">Next track</string>
     <string name="music_play_pause">Play or pause</string>
     <string name="music_no_folder">Pick a folder or search</string>
-    <string name="music_paused">Paused</string>
     <string name="library_titles_hidden">Game titles hidden</string>
     <string name="library_titles_shown">Game titles shown</string>
     <string name="library_background">Library background</string>

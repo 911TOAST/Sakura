@@ -40,11 +40,14 @@ object YoutubeMusicSource {
             NewPipe.init(object : Downloader() {
                 override fun execute(request: Request): Response {
                     val builder = okhttp3.Request.Builder().url(request.url())
-                    request.headers().forEach { (name, value) -> builder.header(name, value) }
+                    request.headers().forEach { (name, values) ->
+                        values.firstOrNull()?.let { builder.header(name, it) }
+                    }
                     val body = request.dataToSend()
                     when (request.httpMethod().uppercase()) {
                         "POST" -> builder.post(
-                            body.toRequestBody("application/json".toMediaTypeOrNull())
+                            (body ?: ByteArray(0))
+                                .toRequestBody("application/json".toMediaTypeOrNull())
                         )
                         "HEAD" -> builder.head()
                         else -> builder.get()
@@ -52,7 +55,6 @@ object YoutubeMusicSource {
                     client.newCall(builder.build()).execute().use { response ->
                         val responseBody = response.body?.string().orEmpty()
                         val headers = response.headers.toMultimap()
-                            .mapValues { it.value.firstOrNull().orEmpty() }
                         return Response(
                             response.code,
                             response.message,
@@ -78,8 +80,13 @@ object YoutubeMusicSource {
     suspend fun search(query: String): List<Track> = withContext(Dispatchers.IO) {
         ensureInit()
         try {
-            val service = ServiceList.YouTubeMusic
-            val handler = service.searchQHFactory.fromQuery(query, listOf("music_songs"), "")
+            val service = ServiceList.YouTube
+            val handler = service.searchQHFactory.fromQuery(
+                query,
+                listOf(org.schabi.newpipe.extractor.services.youtube.linkHandler
+                    .YoutubeSearchQueryHandlerFactory.MUSIC_SONGS),
+                ""
+            )
             val info = SearchInfo.getInfo(service, handler)
             info.relatedItems
                 .filterIsInstance<StreamInfoItem>()
@@ -101,7 +108,7 @@ object YoutubeMusicSource {
     suspend fun resolveAudioStream(watchUrl: String): String? = withContext(Dispatchers.IO) {
         ensureInit()
         try {
-            val info = StreamInfo.getInfo(ServiceList.YouTubeMusic, watchUrl)
+            val info = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
             info.audioStreams
                 .maxByOrNull { it.bitrate }
                 ?.content

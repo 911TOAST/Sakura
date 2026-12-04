@@ -90,7 +90,6 @@ import org.yuzu.yuzu_emu.databinding.DialogOverlayAdjustBinding
 import org.yuzu.yuzu_emu.databinding.FragmentEmulationBinding
 import org.yuzu.yuzu_emu.dialogs.QuickSettings
 import org.yuzu.yuzu_emu.features.input.NativeInput
-import org.yuzu.yuzu_emu.features.music.GameMusicPlayer
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.features.settings.model.IntSetting
 import org.yuzu.yuzu_emu.features.settings.model.Settings
@@ -194,24 +193,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private var isQuickSettingsMenuOpen = false
     private var quickSettingsBuilt = false
     private val quickSettings = QuickSettings(this)
-
-    /** Session-only state for the play-time music pill. */
-    private var musicEnabled = false
-
-    private val musicFolderLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-            if (uri != null && isAdded) {
-                viewLifecycleOwner.lifecycleScope.launch {
-                    GameMusicPlayer.setFolder(requireContext(), uri)
-                    GameMusicPlayer.play(requireContext())
-                    _binding?.musicPill?.refresh()
-                }
-            } else if (!GameMusicPlayer.hasTracks) {
-                // Picker cancelled with nothing to play: hide the pill again.
-                musicEnabled = false
-                _binding?.musicPill?.isVisible = false
-            }
-        }
 
     private val loadAmiiboLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1446,15 +1427,6 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 BooleanSetting.USE_DOCKED_MODE.setBoolean(enabled)
             }
 
-            // Play-time music: a slim overlay pill playing a user-picked folder over the game
-            // audio. Toggling it on shows the pill (and opens the folder picker on first use).
-            quickSettings.addCustomToggle(
-                R.string.play_music_title,
-                musicEnabled,
-                true,
-                container
-            ) { enabled -> setMusicEnabled(enabled) }
-
             quickSettings.addDivider(container)
 
             // The internal resolution is the biggest frame-cost lever on a mobile GPU, so it sits
@@ -1846,93 +1818,10 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         super.onPause()
     }
 
-    /** Shows/hides the music pill and starts or pauses the folder playlist. */
-    fun setMusicEnabled(enabled: Boolean) {
-        musicEnabled = enabled
-        _binding?.musicPill?.isVisible = enabled
-        if (enabled) {
-            _binding?.musicPill?.onPickFolder = { musicFolderLauncher.launch(null) }
-            _binding?.musicPill?.onSearch = { showMusicSearchDialog() }
-            val folder = GameMusicPlayer.rememberedFolder(requireContext())
-            if (folder != null) {
-                viewLifecycleOwner.lifecycleScope.launch {
-                    if (!GameMusicPlayer.hasTracks) {
-                        GameMusicPlayer.setFolder(requireContext(), folder)
-                    }
-                    GameMusicPlayer.play(requireContext())
-                }
-            } else {
-                musicFolderLauncher.launch(null)
-            }
-        } else {
-            GameMusicPlayer.pause()
-        }
-    }
-
-    /** YouTube Music search: one input dialog, one results dialog. Tapping a result plays it. */
-    private fun showMusicSearchDialog() {
-        val input = android.widget.EditText(requireContext()).apply {
-            hint = getString(R.string.music_search_hint)
-            setSingleLine(true)
-            val pad = (16 * resources.displayMetrics.density).toInt()
-            setPadding(pad, pad / 2, pad, pad / 2)
-        }
-        SakuraDialogs.builder(requireContext())
-            .setTitle(R.string.music_search_title)
-            .setView(input)
-            .setPositiveButton(R.string.music_search_action) { _, _ ->
-                val query = input.text.toString().trim()
-                if (query.isEmpty()) return@setPositiveButton
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val progress = SakuraDialogs.builder(requireContext())
-                        .setTitle(R.string.music_searching)
-                        .setCancelable(false)
-                        .create()
-                    progress.show()
-                    val results = YoutubeMusicSource.search(query)
-                    progress.dismiss()
-                    if (!isAdded) return@launch
-                    if (results.isEmpty()) {
-                        Toast.makeText(
-                            requireContext(),
-                            R.string.music_no_results,
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        return@launch
-                    }
-                    val labels = results.mapIndexed { index, track ->
-                        "${index + 1}. ${track.title} â€” ${track.uploader}"
-                    }.toTypedArray()
-                    SakuraDialogs.builder(requireContext())
-                        .setTitle(R.string.music_results_title)
-                        .setItems(labels) { _, which ->
-                            viewLifecycleOwner.lifecycleScope.launch {
-                                val ok = GameMusicPlayer.playYoutubeTrack(
-                                    results[which],
-                                    requireContext()
-                                )
-                                if (!ok) {
-                                    Toast.makeText(
-                                        requireContext(),
-                                        R.string.music_stream_error,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        }
-                        .setNegativeButton(R.string.cancel, null)
-                        .show()
-                }
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .show()
-    }
-
     override fun onDestroyView() {
         super.onDestroyView()
-        // The pill and the player die with the screen; no service, no leak.
-        GameMusicPlayer.release()
-        GameMusicPlayer.onStateChanged = null
+        // Play-time music is owned by the Music screen, not this fragment: it keeps playing
+        // over the game and survives this view going away.
         stopLoadingTips()
         stopFreezeWatchdog()
         amiiboLoadJob?.cancel()
@@ -2091,11 +1980,11 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
                         val batteryTemp = getBatteryTemperature()
                         when (IntSetting.BAT_TEMPERATURE_UNIT.getInt(needsGlobal)) {
-                            0 -> sb.append(String.format(Locale.US, "%.1fÂ°C", batteryTemp))
+                            0 -> sb.append(String.format(Locale.US, "%.1f°C", batteryTemp))
                             1 -> sb.append(
                                 String.format(
                                     Locale.US,
-                                    "%.1fÂ°F",
+                                    "%.1f°F",
                                     celsiusToFahrenheit(batteryTemp)
                                 )
                             )
