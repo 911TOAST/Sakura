@@ -48,6 +48,7 @@
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
+#include "video_core/renderer_vulkan/vk_spirv_patches.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_shader_util.h"
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
@@ -1551,6 +1552,9 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         std::vector<u32>& code{stage_codes[stage_index]};
         const auto spv_t0{std::chrono::steady_clock::now()};
         code = EmitSPIRV(profile, runtime_info, program, binding);
+        // Vendor-compat patches (zero-init vertex outputs, Invariant Position, Inf/NaN
+        // preservation) must be applied before the module is built or cached.
+        Vulkan::ApplySpirvCompatPatches(device, program.stage, code);
         const auto spv_t1{std::chrono::steady_clock::now()};
         spv_bytes.fetch_add(code.size() * sizeof(u32), std::memory_order_relaxed);
         spv_emit_us.fetch_add(
@@ -1799,6 +1803,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     }
     const auto spv_t0{std::chrono::steady_clock::now()};
     std::vector<u32> code{EmitSPIRV(profile, program)};
+    Vulkan::ApplySpirvCompatPatches(device, program.stage, code);
     const auto spv_t1{std::chrono::steady_clock::now()};
     spv_bytes.fetch_add(code.size() * sizeof(u32), std::memory_order_relaxed);
     spv_emit_us.fetch_add(
