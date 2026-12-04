@@ -43,6 +43,7 @@ import org.yuzu.yuzu_emu.databinding.FragmentGamesBinding
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.model.AppletInfo
 import org.yuzu.yuzu_emu.model.Game
+import org.yuzu.yuzu_emu.fragments.GameContextMenuFragment
 import org.yuzu.yuzu_emu.fragments.GameViewMenuFragment
 import org.yuzu.yuzu_emu.model.GamesViewModel
 import org.yuzu.yuzu_emu.model.HomeViewModel
@@ -148,15 +149,33 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
         UiLayout.LibraryStyle.CINEMA -> GameAdapter.VIEW_TYPE_CINEMA
     }
 
-    /** A layout preset can request more or fewer columns than the density default. */
+    /**
+     * A layout preset can request a fixed column count. Presets that leave it at 0 use the
+     * adaptive behaviour instead: as many columns as fit with a ~140 dp minimum cell, adjusted
+     * by the user's tile-size preference.
+     */
     private fun columnsFor(layout: UiLayout, defaultRes: Int, viewType: Int): Int {
-        val configuredColumns = if (layout.libraryColumns > 0) {
-            layout.libraryColumns
-        } else {
-            resources.getInteger(defaultRes)
-        }
         val tileSizeStep = UiLayout.gameTileSizeStep(requireContext())
-        val requested = (configuredColumns + tileSizeStep).coerceAtLeast(1)
+        val configuredColumns = if (layout.libraryColumns > 0) {
+            (layout.libraryColumns + tileSizeStep).coerceAtLeast(1)
+        } else {
+            val widthDp = resources.configuration.screenWidthDp
+            if (widthDp <= 0) {
+                resources.getInteger(defaultRes)
+            } else {
+                val density = resources.displayMetrics.density
+                val horizontalPadding =
+                    resources.getDimensionPixelSize(R.dimen.spacing_chip) * 2 / density
+                val availableWidth = (widthDp - horizontalPadding).coerceAtLeast(1f)
+                val minimumCellWidthDp = when {
+                    tileSizeStep < 0 -> 180f
+                    tileSizeStep > 0 -> 110f
+                    else -> 140f
+                }
+                (availableWidth / minimumCellWidthDp).toInt().coerceAtLeast(1)
+            }
+        }
+        val requested = configuredColumns.coerceAtLeast(1)
         if (resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) {
             return requested
         }
@@ -226,6 +245,11 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
         gameAdapter = GameAdapter(
             requireActivity() as AppCompatActivity
         )
+        // The options sheet reports its dismissal so the pressed/selected card can relax.
+        parentFragmentManager.setFragmentResultListener(
+            GameContextMenuFragment.RESULT_KEY,
+            viewLifecycleOwner
+        ) { _, _ -> gameAdapter.setSelectedGame(null) }
 
         applyGridGamesBinding()
         appliedUiLayoutId = UiLayout.current(requireContext()).id

@@ -3,6 +3,7 @@
 
 package org.yuzu.yuzu_emu.fragments
 
+import android.content.DialogInterface
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -127,6 +128,12 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
             }
         }
         return compose
+    }
+
+    override fun onDismiss(dialog: DialogInterface) {
+        super.onDismiss(dialog)
+        // Let the library clear the selected-card treatment once the sheet is gone.
+        parentFragmentManager.setFragmentResult(RESULT_KEY, Bundle())
     }
 
     private fun resolveGame(): Game? {
@@ -298,6 +305,7 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
         private const val ARG_PATH = "path"
         private const val ARG_TITLE = "title"
         const val TAG = "GameContextMenuFragment"
+        const val RESULT_KEY = "game_context_menu_result"
 
         fun show(fm: FragmentManager, path: String, title: String) {
             val dialog = GameContextMenuFragment()

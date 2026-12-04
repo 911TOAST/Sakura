@@ -69,8 +69,17 @@ class GameAdapter(private val activity: AppCompatActivity) :
 
     private var viewType = 0
 
+    /** The card whose options sheet is open; drawn with the selected card colours. */
+    private var selectedGamePath: String? = null
+
     fun setViewType(type: Int) {
         viewType = type
+        notifyDataSetChanged()
+    }
+
+    fun setSelectedGame(path: String?) {
+        if (selectedGamePath == path) return
+        selectedGamePath = path
         notifyDataSetChanged()
     }
 
@@ -92,6 +101,22 @@ class GameAdapter(private val activity: AppCompatActivity) :
             card.radius = overrideDp * card.resources.displayMetrics.density
         }
         return card.radius
+    }
+
+    /**
+     * Gives the card whose options sheet is open a pressed/selected treatment. Must run after
+     * [UiLayout.applyToCard] so an outlined preset does not immediately erase the selection.
+     */
+    private fun applySelection(
+        card: com.google.android.material.card.MaterialCardView,
+        selected: Boolean
+    ) {
+        card.isSelected = selected
+        if (!selected) return
+        val layout = UiLayout.current(card.context)
+        card.setCardBackgroundColor(layout.cardFill(card.context, true))
+        card.strokeWidth = (2 * card.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        card.strokeColor = layout.cardStroke(card.context, true)
     }
 
     /**
@@ -291,6 +316,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 if (BooleanSetting.HIDE_GAME_TITLES.getBoolean()) View.GONE else View.VISIBLE
 
             UiLayout.current(gridBinding.root.context).applyToCard(gridBinding.cardGameGrid)
+            applySelection(gridBinding.cardGameGrid, model.path == selectedGamePath)
             applyArtworkAspect(gridBinding.imageGameScreen, defaultRatio = "1:1")
             syncArtworkShape(
                 gridBinding.imageGameScreen,
@@ -325,6 +351,10 @@ class GameAdapter(private val activity: AppCompatActivity) :
 
             UiLayout.current(gridCompactBinding.root.context)
                 .applyToCard(gridCompactBinding.cardGameGridCompact)
+            applySelection(
+                gridCompactBinding.cardGameGridCompact,
+                model.path == selectedGamePath
+            )
             applyArtworkAspect(gridCompactBinding.imageGameScreenCompact, defaultRatio = "3:2")
             syncArtworkShape(
                 gridCompactBinding.imageGameScreenCompact,
@@ -524,6 +554,7 @@ class GameAdapter(private val activity: AppCompatActivity) :
             // Material 3 bottom sheet replaces the bare PopupMenu: labelled action rows with
             // icons, explanations and staggered entrance animation. All actions live in the
             // dialog itself (see GameContextMenuFragment) so the sheet survives rotation.
+            setSelectedGame(game.path)
             GameContextMenuFragment.show(
                 activity.supportFragmentManager,
                 game.path,
