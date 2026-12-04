@@ -11,7 +11,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.features.settings.model.Settings
-import org.yuzu.yuzu_emu.ui.CarouselRecyclerView
+import org.yuzu.yuzu_emu.views.CarouselRecyclerView
 
 /**
  * App-wide layout presets, picked in Settings > Interface look > App layout.
@@ -82,7 +82,7 @@ enum class UiLayout(
     fun cardStroke(context: Context, selected: Boolean = false): Int = when {
         selected || outlined -> MaterialColors.getColor(
             context,
-            com.google.android.material.R.attr.colorPrimary,
+            androidx.appcompat.R.attr.colorPrimary,
             Color.TRANSPARENT
         )
 
@@ -105,7 +105,7 @@ enum class UiLayout(
             card.strokeWidth = outlineWidthPx(context)
             card.strokeColor = MaterialColors.getColor(
                 card,
-                com.google.android.material.R.attr.colorPrimary,
+                androidx.appcompat.R.attr.colorPrimary,
                 Color.TRANSPARENT
             )
         } else {

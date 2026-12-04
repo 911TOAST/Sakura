@@ -376,7 +376,7 @@
                     app:iconPadding="10dp" />
             </LinearLayout>
 
-            <org.yuzu.yuzu_emu.ui.CarouselRecyclerView
+            <org.yuzu.yuzu_emu.views.CarouselRecyclerView
                 android:id="@+id/grid_games"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"

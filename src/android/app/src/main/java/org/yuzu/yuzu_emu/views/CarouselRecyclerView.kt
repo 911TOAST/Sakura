@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2025 suyu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-package org.yuzu.yuzu_emu.ui
+package org.yuzu.yuzu_emu.views
 
 import android.content.Context
 import android.graphics.Rect
@@ -31,6 +31,11 @@ class CarouselRecyclerView @JvmOverloads constructor(
     private var overlapFactor: Float = 0f
     private var overlapPx: Int = 0
     private var bottomInset: Int = -1
+    private var defaultPaddingLeft: Int = 0
+    private var defaultPaddingTop: Int = 0
+    private var defaultPaddingRight: Int = 0
+    private var defaultPaddingBottom: Int = 0
+    private var defaultPaddingCaptured: Boolean = false
     private var overlapDecoration: OverlappingDecoration? = null
     private var pagerSnapHelper: PagerSnapHelper? = null
     private var scalingScrollListener: OnScrollListener? = null
@@ -285,6 +290,15 @@ class CarouselRecyclerView @JvmOverloads constructor(
     }
 
     fun setupCarousel(enabled: Boolean) {
+        // Capture the XML-declared padding before the carousel ever rewrites it, so leaving
+        // carousel mode restores grid/list/cinema padding instead of zeroing it.
+        if (!defaultPaddingCaptured) {
+            defaultPaddingLeft = paddingLeft
+            defaultPaddingTop = paddingTop
+            defaultPaddingRight = paddingRight
+            defaultPaddingBottom = paddingBottom
+            defaultPaddingCaptured = true
+        }
         if (enabled) {
             val gameAdapter = adapter as? GameAdapter ?: return
             if (gameAdapter.cardSize == 0) return
@@ -345,8 +359,13 @@ class CarouselRecyclerView @JvmOverloads constructor(
             pagerSnapHelper?.attachToRecyclerView(null)
             pagerSnapHelper = null
             useCustomDrawingOrder = false
-            // Reset padding and fling
-            setPadding(0, 0, 0, 0)
+            // Restore the XML-declared padding and reset fling
+            setPadding(
+                defaultPaddingLeft,
+                defaultPaddingTop,
+                defaultPaddingRight,
+                defaultPaddingBottom
+            )
             clipToPadding = true
             flingMultiplier = 1f
             // Reset scaling
@@ -386,8 +405,14 @@ class CarouselRecyclerView @JvmOverloads constructor(
         val itemCount = adapter?.itemCount ?: return super.focusSearch(focused, direction)
         val position = vh.bindingAdapterPosition
 
+        // Normalise FOCUS_LEFT/RIGHT into "previous / next card" so RTL layouts, where the
+        // system mirrors the raw directions, still navigate forward on the forward key.
+        val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val forward = if (rtl) View.FOCUS_LEFT else View.FOCUS_RIGHT
+        val backward = if (rtl) View.FOCUS_RIGHT else View.FOCUS_LEFT
+
         return when (direction) {
-            View.FOCUS_LEFT -> {
+            backward -> {
                 if (position > 0) {
                     val now = System.currentTimeMillis()
                     val repeatDetected = (now - lastFocusSearchTime) < resources.getInteger(
@@ -406,7 +431,7 @@ class CarouselRecyclerView @JvmOverloads constructor(
                     focused
                 }
             }
-            View.FOCUS_RIGHT -> {
+            forward -> {
                 if (position < itemCount - 1) {
                     findViewHolderForAdapterPosition(position + 1)?.itemView ?: super.focusSearch(
                         focused,
@@ -429,18 +454,40 @@ class CarouselRecyclerView @JvmOverloads constructor(
         return super.fling(newVelocityX, newVelocityY)
     }
 
+    // Reusable buffers for the custom drawing order; allocating a sorted list on every frame
+    // of every scroll produced steady GC churn on low-memory Mali devices.
+    private var drawOrderIndices: IntArray = IntArray(0)
+    private var drawOrderDistances: FloatArray = FloatArray(0)
+
     // Custom drawing order for carousel (for alpha fade)
     override fun getChildDrawingOrder(childCount: Int, i: Int): Int {
         if (!useCustomDrawingOrder || childCount == 0) return i
-        val children = (0 until childCount).map { idx ->
-            val distance = abs(getChildDistanceToCenter(getChildAt(idx)))
-            Pair(idx, distance)
+        if (drawOrderIndices.size != childCount) {
+            drawOrderIndices = IntArray(childCount)
+            drawOrderDistances = FloatArray(childCount)
         }
-        val sorted = children.sortedWith(
-            compareByDescending<Pair<Int, Float>> { it.second }
-                .thenBy { it.first }
-        )
-        return sorted[i].first
+        for (idx in 0 until childCount) {
+            drawOrderIndices[idx] = idx
+            drawOrderDistances[idx] = abs(getChildDistanceToCenter(getChildAt(idx)))
+        }
+        // Insertion sort, farthest first, ties broken by original index. childCount is the
+        // handful of attached views, so this stays well under any merge-sort overhead.
+        for (slot in 1 until childCount) {
+            val idx = drawOrderIndices[slot]
+            val dist = drawOrderDistances[slot]
+            var pos = slot - 1
+            while (pos >= 0 &&
+                (drawOrderDistances[pos] < dist ||
+                    (drawOrderDistances[pos] == dist && drawOrderIndices[pos] > idx))
+            ) {
+                drawOrderIndices[pos + 1] = drawOrderIndices[pos]
+                drawOrderDistances[pos + 1] = drawOrderDistances[pos]
+                pos--
+            }
+            drawOrderIndices[pos + 1] = idx
+            drawOrderDistances[pos + 1] = dist
+        }
+        return drawOrderIndices[i]
     }
 
     inner class OverlappingDecoration(private val overlap: Int) : ItemDecoration() {
@@ -452,7 +499,13 @@ class CarouselRecyclerView @JvmOverloads constructor(
         ) {
             val position = parent.getChildAdapterPosition(view)
             if (position > 0) {
-                outRect.left = -overlap
+                // Overlap onto the previous card: the trailing edge in the current layout
+                // direction, so RTL rows mirror instead of running off-screen.
+                if (parent.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+                    outRect.right = -overlap
+                } else {
+                    outRect.left = -overlap
+                }
             }
         }
     }

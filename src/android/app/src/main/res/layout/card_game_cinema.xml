@@ -18,9 +18,8 @@
         android:clickable="true"
         android:clipToPadding="true"
         android:focusable="true"
-        android:transitionName="card_game"
         app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
-        app:cardCornerRadius="28dp"
+        app:shapeAppearance="@style/ShapeAppearance.Suyu.Large"
         app:cardElevation="0dp"
         app:strokeWidth="0dp">
 
@@ -34,7 +33,6 @@
                 android:layout_width="match_parent"
                 android:layout_height="190dp"
                 android:scaleType="centerCrop"
-                android:transitionName="game_artwork"
                 app:shapeAppearanceOverlay="@style/ShapeAppearance.sakura.GameArtworkTop"
                 tools:src="@drawable/default_icon" />
 

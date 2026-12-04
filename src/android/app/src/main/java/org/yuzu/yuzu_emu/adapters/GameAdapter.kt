@@ -43,13 +43,15 @@ import org.yuzu.yuzu_emu.viewholder.AbstractViewHolder
 import androidx.core.net.toUri
 import androidx.core.content.edit
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.imageview.ShapeableImageView
+import com.google.android.material.shape.ShapeAppearanceModel
 import java.io.File
 import org.yuzu.yuzu_emu.NativeLibrary
 import org.yuzu.yuzu_emu.databinding.CardGameGridCompactBinding
 import org.yuzu.yuzu_emu.databinding.CardGameLandscapeShowcaseBinding
 import org.yuzu.yuzu_emu.features.settings.model.BooleanSetting
 import org.yuzu.yuzu_emu.features.settings.model.Settings
-import org.yuzu.yuzu_emu.ui.CarouselRecyclerView
+import org.yuzu.yuzu_emu.views.CarouselRecyclerView
 import org.yuzu.yuzu_emu.utils.DirectoryInitialization
 
 class GameAdapter(private val activity: AppCompatActivity) :
@@ -73,6 +75,26 @@ class GameAdapter(private val activity: AppCompatActivity) :
 
     public var cardSize: Int = 0
         private set
+
+    /**
+     * Keeps the artwork's corner radius matched to its card, whatever layout preset is active
+     * (UiLayout.applyToCard rewrites the card radius at bind time). [topOnly] rounds only the top
+     * corners for artwork that sits flush against the top of a card whose label is underneath.
+     */
+    private fun syncArtworkShape(image: ShapeableImageView, cardRadiusPx: Float, topOnly: Boolean) {
+        val radius = cardRadiusPx.coerceAtLeast(0f)
+        image.shapeAppearanceModel = ShapeAppearanceModel.builder().apply {
+            setTopLeftCornerSize(radius)
+            setTopRightCornerSize(radius)
+            if (topOnly) {
+                setBottomLeftCornerSize(0f)
+                setBottomRightCornerSize(0f)
+            } else {
+                setBottomLeftCornerSize(radius)
+                setBottomRightCornerSize(radius)
+            }
+        }.build()
+    }
 
     fun setCardSize(size: Int) {
         if (cardSize != size && size > 0) {
@@ -214,6 +236,13 @@ class GameAdapter(private val activity: AppCompatActivity) :
 
             listBinding.textGameTitle.marquee()
             UiLayout.current(listBinding.root.context).applyToCard(listBinding.cardGameList)
+            syncArtworkShape(
+                listBinding.imageGameScreen,
+                listBinding.cardGameList.radius,
+                topOnly = false
+            )
+            listBinding.imageGameScreen.contentDescription =
+                listBinding.root.context.getString(R.string.game_image_desc, model.title)
             listBinding.cardGameList.setOnClickListener { onClick(model) }
             listBinding.cardGameList.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installPressFeedback(listBinding.cardGameList)
@@ -234,6 +263,13 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 if (BooleanSetting.HIDE_GAME_TITLES.getBoolean()) View.GONE else View.VISIBLE
 
             UiLayout.current(gridBinding.root.context).applyToCard(gridBinding.cardGameGrid)
+            syncArtworkShape(
+                gridBinding.imageGameScreen,
+                gridBinding.cardGameGrid.radius,
+                topOnly = true
+            )
+            gridBinding.imageGameScreen.contentDescription =
+                gridBinding.root.context.getString(R.string.game_image_desc, model.title)
             gridBinding.cardGameGrid.setOnClickListener { onClick(model) }
             gridBinding.cardGameGrid.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(gridBinding.cardGameGrid)
@@ -252,9 +288,20 @@ class GameAdapter(private val activity: AppCompatActivity) :
             gridCompactBinding.textGameTitleCompact.text = model.title.replace("[\\t\\n\\r]+".toRegex(), " ")
             gridCompactBinding.textGameTitleCompact.visibility =
                 if (BooleanSetting.HIDE_GAME_TITLES.getBoolean()) View.GONE else View.VISIBLE
+            // The scrim only exists to back the overlaid title; with titles hidden it is just a
+            // dark band across the artwork.
+            gridCompactBinding.gradientOverlayBottom.visibility =
+                gridCompactBinding.textGameTitleCompact.visibility
 
             UiLayout.current(gridCompactBinding.root.context)
                 .applyToCard(gridCompactBinding.cardGameGridCompact)
+            syncArtworkShape(
+                gridCompactBinding.imageGameScreenCompact,
+                gridCompactBinding.cardGameGridCompact.radius,
+                topOnly = false
+            )
+            gridCompactBinding.imageGameScreenCompact.contentDescription =
+                gridCompactBinding.root.context.getString(R.string.game_image_desc, model.title)
             gridCompactBinding.cardGameGridCompact.setOnClickListener { onClick(model) }
             gridCompactBinding.cardGameGridCompact.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(gridCompactBinding.cardGameGridCompact)
@@ -276,6 +323,13 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 if (BooleanSetting.HIDE_GAME_TITLES.getBoolean()) View.GONE else View.VISIBLE
 
             UiLayout.current(cinemaBinding.root.context).applyToCard(cinemaBinding.cardGameCinema)
+            syncArtworkShape(
+                cinemaBinding.imageGameCinema,
+                cinemaBinding.cardGameCinema.radius,
+                topOnly = true
+            )
+            cinemaBinding.imageGameCinema.contentDescription =
+                cinemaBinding.root.context.getString(R.string.game_image_desc, model.title)
             cinemaBinding.cardGameCinema.setOnClickListener { onClick(model) }
             cinemaBinding.cardGameCinema.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(cinemaBinding.cardGameCinema)
@@ -293,6 +347,11 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 binding.root.context.getString(R.string.game_image_desc, model.title)
             UiLayout.current(showcaseBinding.root.context)
                 .applyToCard(showcaseBinding.cardGameLandscapeShowcase)
+            syncArtworkShape(
+                showcaseBinding.imageGameLandscapeShowcase,
+                showcaseBinding.cardGameLandscapeShowcase.radius,
+                topOnly = true
+            )
             showcaseBinding.cardGameLandscapeShowcase.setOnClickListener { onClick(model) }
             showcaseBinding.cardGameLandscapeShowcase.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(showcaseBinding.cardGameLandscapeShowcase)
@@ -309,6 +368,13 @@ class GameAdapter(private val activity: AppCompatActivity) :
                 if (BooleanSetting.HIDE_GAME_TITLES.getBoolean()) View.GONE else View.VISIBLE
             UiLayout.current(carouselBinding.root.context)
                 .applyToCard(carouselBinding.cardGameCarousel)
+            // The artwork is inset by the card's inner padding; keep its radius inside the card's.
+            val innerPadding = (carouselBinding.root as? ViewGroup)?.getChildAt(0)?.paddingStart ?: 0
+            syncArtworkShape(
+                carouselBinding.imageGameScreen,
+                carouselBinding.cardGameCarousel.radius - innerPadding,
+                topOnly = false
+            )
             carouselBinding.cardGameCarousel.setOnClickListener { onClick(model) }
             carouselBinding.cardGameCarousel.setOnLongClickListener { onLongClick(model) }
             SuyuMotion.installTiltFeedback(carouselBinding.cardGameCarousel)

@@ -20,9 +20,8 @@
         android:clickable="true"
         android:clipToPadding="true"
         android:focusable="true"
-        android:transitionName="card_game_compact"
         app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
-        app:cardCornerRadius="16dp"
+        app:shapeAppearance="@style/ShapeAppearance.Suyu.Small"
         app:cardElevation="0dp"
         app:strokeWidth="0dp">
 
@@ -35,7 +34,6 @@
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:scaleType="centerCrop"
-                android:transitionName="game_artwork"
                 app:layout_constraintDimensionRatio="3:2"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"

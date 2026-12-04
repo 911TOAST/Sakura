@@ -8,7 +8,7 @@
     android:layout_margin="4dp"
     android:clipChildren="true"
     app:cardBackgroundColor="?attr/colorSurfaceContainerLow"
-    app:cardCornerRadius="28dp"
+    app:shapeAppearance="@style/ShapeAppearance.Suyu.Large"
     app:cardElevation="0dp"
     app:cardPreventCornerOverlap="true"
     app:strokeWidth="0dp">
@@ -24,7 +24,6 @@
             android:layout_height="0dp"
             android:contentDescription="@null"
             android:scaleType="centerCrop"
-            android:transitionName="game_artwork"
             app:layout_constraintBottom_toTopOf="@+id/text_game_title"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"

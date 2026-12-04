@@ -45,6 +45,7 @@ import org.yuzu.yuzu_emu.model.GamesViewModel
 import org.yuzu.yuzu_emu.model.HomeViewModel
 import org.yuzu.yuzu_emu.model.UpdateViewModel
 import org.yuzu.yuzu_emu.ui.main.MainActivity
+import org.yuzu.yuzu_emu.views.CarouselRecyclerView
 import org.yuzu.yuzu_emu.utils.FavStore
 import org.yuzu.yuzu_emu.utils.SuyuMotion
 import org.yuzu.yuzu_emu.utils.ViewUtils.updateMargins
@@ -227,7 +228,7 @@ class GamesFragment : Fragment() {
             (binding.swipeRefresh as? SwipeRefreshLayout)?.setProgressBackgroundColorSchemeColor(
                 com.google.android.material.color.MaterialColors.getColor(
                     binding.swipeRefresh,
-                    com.google.android.material.R.attr.colorPrimary
+                    androidx.appcompat.R.attr.colorPrimary
                 )
             )
             (binding.swipeRefresh as? SwipeRefreshLayout)?.setColorSchemeColors(
@@ -588,8 +589,8 @@ class GamesFragment : Fragment() {
                 appliedHideTitles = hideTitles
                 gameAdapter.notifyDataSetChanged()
             }
+            restoreCarouselScroll()
         }
-        restoreCarouselScroll()
     }
 
     /** Remembers where the carousel was, so a mode change or a pause can put it back. */
@@ -655,9 +656,11 @@ class GamesFragment : Fragment() {
     private fun setupTopView() {
         binding.searchText.doOnTextChanged() { text: CharSequence?, _: Int, _: Int, _: Int ->
             setSearchClearVisible(text.toString().isNotEmpty())
-            // Debounce the (potentially expensive) filter+search run while typing.
+            // Debounce the (potentially expensive) filter+search run while typing. Uses the view
+            // lifecycle: a fragment-lifecycle job could fire filterAndSearch() after the view is
+            // torn down and crash on the binding dereference.
             searchDebounceJob?.cancel()
-            searchDebounceJob = lifecycleScope.launch {
+            searchDebounceJob = viewLifecycleOwner.lifecycleScope.launch {
                 delay(250)
                 filterAndSearch()
             }
@@ -1106,7 +1109,11 @@ class GamesFragment : Fragment() {
             binding.gridGames.updatePadding(top = resources.getDimensionPixelSize(R.dimen.spacing_small))
 
             val mlpFab = binding.addDirectory.layoutParams as ViewGroup.MarginLayoutParams
-            mlpFab.rightMargin = rightInset + resources.getDimensionPixelSize(R.dimen.spacing_chip)
+            // The FAB is pinned to the end edge; apply the horizontal inset to the correct side
+            // for the current layout direction instead of always the physical right.
+            val isRtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            mlpFab.leftMargin = if (isRtl) rightInset + resources.getDimensionPixelSize(R.dimen.spacing_chip) else 0
+            mlpFab.rightMargin = if (isRtl) 0 else rightInset + resources.getDimensionPixelSize(R.dimen.spacing_chip)
             binding.addDirectory.layoutParams = mlpFab
 
             fallbackBottomInset = bottomInset
