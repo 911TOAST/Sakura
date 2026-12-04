@@ -388,9 +388,13 @@ private fun GameContextMenuContent(
         )
 
         GameActionRow(
-            iconRes = R.drawable.ic_m3_favorite,
+            iconRes = if (pinned) {
+                R.drawable.ic_m3_favorite
+            } else {
+                R.drawable.ic_m3_favorite_border
+            },
             title = stringResource(
-                if (pinned) R.string.unpin_favorite else R.string.pin_favorite
+                if (pinned) R.string.remove_from_favorites else R.string.pin_favorite
             ),
             supporting = stringResource(
                 if (pinned) {
@@ -399,6 +403,11 @@ private fun GameContextMenuContent(
                     R.string.pin_favorite_description
                 }
             ),
+            tint = if (pinned) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
             onClick = { pinned = onPinToggled() }
         )
 

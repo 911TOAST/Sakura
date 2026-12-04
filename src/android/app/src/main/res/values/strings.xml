@@ -328,6 +328,7 @@
     <string name="home_filter_favorites">Favorites</string>
     <string name="pin_favorite">Pin to favorites</string>
     <string name="pin_favorite_description">Show this game in the favorites row at the top of the library.</string>
+    <string name="remove_from_favorites">Remove from favorites</string>
     <string name="unpin_favorite">Unpin from favorites</string>
     <string name="unpin_favorite_description">Remove this game from the favorites row. The game itself stays in the library.</string>
     <string name="favorite_added">Added to favorites</string>
