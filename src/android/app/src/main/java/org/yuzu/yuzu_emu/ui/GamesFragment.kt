@@ -4,6 +4,8 @@
 package org.yuzu.yuzu_emu.ui
 
 import android.animation.Animator
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -13,6 +15,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
 import android.widget.PopupMenu
 import android.widget.Toast
@@ -433,13 +436,63 @@ class GamesFragment : Fragment() {
         startBrandMotion()
     }
 
-    /** Starts the decorative wordmark/mark motion. Cheap: transforms and paint only. */
+    /**
+     * Starts the wordmark motion chosen in Settings > Logo animation. Cheap by construction:
+     * transforms and paint only, all owned by [brandAnimators] so pause/destroy cancels them.
+     */
     private fun startBrandMotion() {
         if (_binding == null) return
         if (!ValueAnimator.areAnimatorsEnabled() || !SuyuMotion.entrancesEnabled()) return
         brandAnimators.clear()
-        BrandAnimation.startShimmer(binding.brandWordmarkText, 3000L)
-        brandAnimators += BrandAnimation.breathe(binding.brandWordmarkText, 1.025f)
+
+        val context = requireContext()
+        val style = LibraryAppearance.logoStyle(context)
+        if (style == LibraryAppearance.LOGO_OFF) return
+        val speed = LibraryAppearance.logoSpeed(context)
+        val intensity = LibraryAppearance.logoIntensity(context)
+        val wordmark = binding.brandWordmarkText
+
+        val wantsShimmer =
+            style == LibraryAppearance.LOGO_SHIMMER || style == LibraryAppearance.LOGO_COMBO
+        val wantsBreathe =
+            style == LibraryAppearance.LOGO_BREATHE || style == LibraryAppearance.LOGO_COMBO
+
+        if (wantsShimmer) {
+            BrandAnimation.startShimmer(wordmark, (3000L / speed).toLong().coerceAtLeast(500L))
+        }
+        if (wantsBreathe) {
+            brandAnimators += BrandAnimation.breathe(
+                wordmark,
+                1f + 0.025f * intensity,
+                (2400L / speed).toLong().coerceAtLeast(400L)
+            )
+        }
+        when (style) {
+            LibraryAppearance.LOGO_PULSE -> {
+                // Uniform scale pulse: both axes share one PropertyValuesHolder pair so the
+                // wordmark never skews.
+                val amount = 1f + 0.05f * intensity
+                val sx = PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, amount)
+                val sy = PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, amount)
+                brandAnimators += ObjectAnimator.ofPropertyValuesHolder(
+                    wordmark, sx, sy
+                ).apply {
+                    duration = (2400L / speed).toLong().coerceAtLeast(400L)
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.REVERSE
+                    interpolator = AccelerateDecelerateInterpolator()
+                    start()
+                }
+            }
+
+            LibraryAppearance.LOGO_SWAY -> {
+                brandAnimators += BrandAnimation.sway(
+                    wordmark,
+                    2.4f * intensity,
+                    (3600L / speed).toLong().coerceAtLeast(600L)
+                )
+            }
+        }
     }
 
     /**
@@ -539,13 +592,22 @@ class GamesFragment : Fragment() {
             adapter = gameAdapter
             lastViewType = savedViewType
 
+            // Smoothness: the RecyclerView's size never depends on its children (rows are sized
+            // per view type, the list itself is match_parent), so let it skip invalidate-on-layout.
+            setHasFixedSize(true)
+            // A deeper recycle cache keeps fast flings on the same few rebinds instead of
+            // inflating rows mid-scroll on low-memory Mali devices.
+            setItemViewCacheSize(6)
+
             // M3 list motion: reorders and filter changes settle on the same durations as the
-            // rest of the app instead of the framework defaults.
+            // rest of the app instead of the framework defaults. Change cross-fades are
+            // disabled: they run on every scrolled-in rebind and read as flicker.
             itemAnimator = DefaultItemAnimator().apply {
                 addDuration = SuyuMotion.durationMedium2(context)
                 changeDuration = SuyuMotion.durationMedium2(context)
                 moveDuration = SuyuMotion.durationMedium2(context)
                 removeDuration = SuyuMotion.durationShort4(context)
+                supportsChangeAnimations = false
             }
 
         }
@@ -598,6 +660,9 @@ class GamesFragment : Fragment() {
             }
             if (libraryChanged) {
                 filterAndSearch()
+                // The logo style/speed/intensity may have changed in Settings.
+                pauseBrandAnimation()
+                if (hasAnimatedEntrance) startBrandMotion()
             }
             updateButtonsVisibility()
             updateEmptyState()

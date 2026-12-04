@@ -2178,6 +2178,18 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="carousel_border_alpha">Side card fade</string>
     <string name="carousel_fling_strength">Fling strength</string>
     <string name="carousel_max_fling">Max fling distance</string>
+
+    <string name="logo_animation_title">Logo animation</string>
+    <string name="logo_animation_description">Wordmark style, speed and intensity on the library screen</string>
+    <string name="logo_animation_style">Style</string>
+    <string name="logo_animation_off">Off</string>
+    <string name="logo_animation_shimmer">Light sweep</string>
+    <string name="logo_animation_breathe">Breathe</string>
+    <string name="logo_animation_pulse">Pulse</string>
+    <string name="logo_animation_sway">Sway</string>
+    <string name="logo_animation_combo">Light sweep + breathe</string>
+    <string name="logo_animation_speed">Speed</string>
+    <string name="logo_animation_intensity">Intensity</string>
     <string name="library_titles_hidden">Game titles hidden</string>
     <string name="library_titles_shown">Game titles shown</string>
     <string name="library_background">Library background</string>

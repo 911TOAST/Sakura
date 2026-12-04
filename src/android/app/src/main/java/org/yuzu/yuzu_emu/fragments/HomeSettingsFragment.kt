@@ -33,6 +33,7 @@ import com.google.android.material.textview.MaterialTextView
 import androidx.preference.PreferenceManager
 import org.yuzu.yuzu_emu.databinding.DialogCarouselTuningBinding
 import org.yuzu.yuzu_emu.databinding.DialogLibraryCustomizationBinding
+import org.yuzu.yuzu_emu.databinding.DialogLogoAnimationBinding
 import org.yuzu.yuzu_emu.views.CarouselRecyclerView
 import org.yuzu.yuzu_emu.utils.LibraryAppearance
 import org.yuzu.yuzu_emu.HomeNavigationDirections
@@ -137,6 +138,15 @@ class HomeSettingsFragment : Fragment() {
                     R.string.carousel_tuning_description,
                     R.drawable.ic_m3_view_carousel,
                     { showCarouselTuningDialog() }
+                )
+            )
+            // Wordmark motion on the library screen: style, speed, intensity.
+            add(
+                HomeSetting(
+                    R.string.logo_animation_title,
+                    R.string.logo_animation_description,
+                    R.drawable.ic_m3_new_releases,
+                    { showLogoAnimationDialog() }
                 )
             )
             add(
@@ -604,6 +614,66 @@ class HomeSettingsFragment : Fragment() {
                     putInt(CarouselRecyclerView.CAROUSEL_MAX_FLING_COUNT, binding.sliderMaxFling.value.toInt())
                 }
                 LibraryAppearance.bumpCarouselEpoch(requireContext())
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    /** Logo animation: wordmark style, speed and intensity on the library screen. */
+    private fun showLogoAnimationDialog() {
+        val binding = DialogLogoAnimationBinding.inflate(layoutInflater)
+        val context = requireContext()
+
+        when (LibraryAppearance.logoStyle(context)) {
+            LibraryAppearance.LOGO_OFF -> binding.radioLogoOff.isChecked = true
+            LibraryAppearance.LOGO_BREATHE -> binding.radioLogoBreathe.isChecked = true
+            LibraryAppearance.LOGO_PULSE -> binding.radioLogoPulse.isChecked = true
+            LibraryAppearance.LOGO_SWAY -> binding.radioLogoSway.isChecked = true
+            LibraryAppearance.LOGO_COMBO -> binding.radioLogoCombo.isChecked = true
+            else -> binding.radioLogoShimmer.isChecked = true
+        }
+
+        val speed = (LibraryAppearance.logoSpeed(context) * 100f).toInt()
+        binding.sliderLogoSpeed.value = speed.coerceIn(50, 200).toFloat()
+        binding.sliderLogoSpeed.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) {
+                binding.textLogoSpeedLabel.text =
+                    getString(R.string.logo_animation_speed) + " — ${value.toInt()}%"
+            }
+        }
+
+        val intensity = (LibraryAppearance.logoIntensity(context) * 100f).toInt()
+        binding.sliderLogoIntensity.value = intensity.coerceIn(10, 150).toFloat()
+        binding.sliderLogoIntensity.addOnChangeListener { _, value, fromUser ->
+            if (fromUser) {
+                binding.textLogoIntensityLabel.text =
+                    getString(R.string.logo_animation_intensity) + " — ${value.toInt()}%"
+            }
+        }
+
+        SakuraDialogs.builder(context)
+            .setTitle(R.string.logo_animation_title)
+            .setView(binding.root)
+            .setPositiveButton(R.string.save) { _, _ ->
+                PreferenceManager.getDefaultSharedPreferences(context).edit {
+                    putInt(
+                        LibraryAppearance.PREF_LOGO_STYLE,
+                        when {
+                            binding.radioLogoOff.isChecked -> LibraryAppearance.LOGO_OFF
+                            binding.radioLogoBreathe.isChecked -> LibraryAppearance.LOGO_BREATHE
+                            binding.radioLogoPulse.isChecked -> LibraryAppearance.LOGO_PULSE
+                            binding.radioLogoSway.isChecked -> LibraryAppearance.LOGO_SWAY
+                            binding.radioLogoCombo.isChecked -> LibraryAppearance.LOGO_COMBO
+                            else -> LibraryAppearance.LOGO_SHIMMER
+                        }
+                    )
+                    putInt(LibraryAppearance.PREF_LOGO_SPEED, binding.sliderLogoSpeed.value.toInt())
+                    putInt(
+                        LibraryAppearance.PREF_LOGO_INTENSITY,
+                        binding.sliderLogoIntensity.value.toInt()
+                    )
+                }
+                LibraryAppearance.bumpLibraryEpoch(context)
             }
             .setNegativeButton(R.string.cancel, null)
             .show()

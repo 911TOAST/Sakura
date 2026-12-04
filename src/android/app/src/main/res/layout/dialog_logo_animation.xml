@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright 2026 suyu Emulator Project -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Logo animation: style, speed and intensity. Values are saved by the host dialog's Save
+     button, not live. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="@dimen/spacing_large"
+        android:paddingEnd="@dimen/spacing_large"
+        android:paddingTop="@dimen/spacing_medlarge">
+
+        <com.google.android.material.textview.MaterialTextView
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/logo_animation_style" />
+
+        <RadioGroup
+            android:id="@+id/radio_logo_style"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <com.google.android.material.radiobutton.MaterialRadioButton
+                android:id="@+id/radio_logo_off"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/logo_animation_off" />
+
+            <com.google.android.material.radiobutton.MaterialRadioButton
+                android:id="@+id/radio_logo_shimmer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/logo_animation_shimmer" />
+
+            <com.google.android.material.radiobutton.MaterialRadioButton
+                android:id="@+id/radio_logo_breathe"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/logo_animation_breathe" />
+
+            <com.google.android.material.radiobutton.MaterialRadioButton
+                android:id="@+id/radio_logo_pulse"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/logo_animation_pulse" />
+
+            <com.google.android.material.radiobutton.MaterialRadioButton
+                android:id="@+id/radio_logo_sway"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/logo_animation_sway" />
+
+            <com.google.android.material.radiobutton.MaterialRadioButton
+                android:id="@+id/radio_logo_combo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/logo_animation_combo" />
+        </RadioGroup>
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/text_logo_speed_label"
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/spacing_medlarge"
+            android:text="@string/logo_animation_speed" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/slider_logo_speed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:stepSize="10"
+            android:valueFrom="50"
+            android:valueTo="200" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/text_logo_intensity_label"
+            style="@style/TextAppearance.Material3.LabelLarge"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/logo_animation_intensity" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/slider_logo_intensity"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="@dimen/spacing_large"
+            android:stepSize="10"
+            android:valueFrom="10"
+            android:valueTo="150" />
+
+    </LinearLayout>
+</ScrollView>

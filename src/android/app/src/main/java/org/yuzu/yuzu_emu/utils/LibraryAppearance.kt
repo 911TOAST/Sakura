@@ -30,6 +30,22 @@ object LibraryAppearance {
     /** Bumped whenever a carousel tuning preference changes, so the carousel re-measures. */
     const val PREF_CAROUSEL_EPOCH = "CarouselTuningEpoch"
 
+    /** 0 off, 1 shimmer, 2 breathe, 3 pulse, 4 sway, 5 shimmer + breathe. */
+    const val PREF_LOGO_STYLE = "LogoAnimationStyle"
+
+    /** Speed multiplier in percent; 100 = built-in default durations. */
+    const val PREF_LOGO_SPEED = "LogoAnimationSpeed"
+
+    /** Amplitude multiplier in percent; 100 = built-in default amplitudes. */
+    const val PREF_LOGO_INTENSITY = "LogoAnimationIntensity"
+
+    const val LOGO_OFF = 0
+    const val LOGO_SHIMMER = 1
+    const val LOGO_BREATHE = 2
+    const val LOGO_PULSE = 3
+    const val LOGO_SWAY = 4
+    const val LOGO_COMBO = 5
+
     private fun prefs(context: Context) =
         PreferenceManager.getDefaultSharedPreferences(context)
 
@@ -44,6 +60,16 @@ object LibraryAppearance {
     fun libraryEpoch(context: Context): Int = prefs(context).getInt(PREF_LIBRARY_EPOCH, 0)
 
     fun carouselEpoch(context: Context): Int = prefs(context).getInt(PREF_CAROUSEL_EPOCH, 0)
+
+    fun logoStyle(context: Context): Int = prefs(context).getInt(PREF_LOGO_STYLE, LOGO_SHIMMER)
+
+    /** 0.5f..2f; divides animator durations. */
+    fun logoSpeed(context: Context): Float =
+        prefs(context).getInt(PREF_LOGO_SPEED, 100).coerceIn(50, 200) / 100f
+
+    /** 0.5f..1.5f; scales animation amplitudes. */
+    fun logoIntensity(context: Context): Float =
+        prefs(context).getInt(PREF_LOGO_INTENSITY, 100).coerceIn(10, 150) / 100f
 
     fun bumpLibraryEpoch(context: Context) {
         prefs(context).edit { putInt(PREF_LIBRARY_EPOCH, libraryEpoch(context) + 1) }
