@@ -17,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.view.inputmethod.InputMethodManager
+import android.widget.PopupMenu
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -111,6 +112,11 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
     companion object {
         private const val SEARCH_TEXT = "SearchText"
         private const val PREF_SORT_TYPE = "GamesSortType"
+        private const val PREF_SORT_ORDER = "GamesSortOrder"
+        private const val SORT_ALPHABETICAL = "alphabetical"
+        private const val SORT_DESCENDING = "alphabetical_desc"
+        private const val SORT_MENU_ALPHABETICAL = 1
+        private const val SORT_MENU_DESCENDING = 2
     }
 
     private val gamesViewModel: GamesViewModel by activityViewModels()
@@ -579,7 +585,21 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
                 .setDuration(SuyuMotion.durationShort4(requireContext()))
                 .setInterpolator(SuyuMotion.emphasizedDecelerate(requireContext()))
                 .start()
-            currentFilter = stringToFilterId(readSortTypeAsString())
+            // Migrate the old "A–Z" pseudo-filter into the new independent sort preference.
+            val storedFilter = readSortTypeAsString()
+            if (storedFilter == SORT_ALPHABETICAL) {
+                currentFilter = View.NO_ID
+                currentSort = SORT_ALPHABETICAL
+                preferences.edit {
+                    putString(PREF_SORT_TYPE, "none")
+                    putString(PREF_SORT_ORDER, SORT_ALPHABETICAL)
+                }
+            } else {
+                currentFilter = stringToFilterId(storedFilter)
+                currentSort = preferences.getString(PREF_SORT_ORDER, SORT_ALPHABETICAL)
+                    ?: SORT_ALPHABETICAL
+            }
+            updateSortButton()
 
             // Set the correct layout manager
             layoutManager = when (savedViewType) {
@@ -799,21 +819,24 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
             showViewMenu(it)
         }
 
-        // Setup quick filters
+        // Setup quick filters. Sorting lives on its own button so filters only pick membership.
         when (currentFilter) {
-            R.id.alphabetical -> binding.filterChips.check(R.id.filter_alphabetical)
             R.id.filter_recently_played -> binding.filterChips.check(R.id.filter_recent)
             R.id.filter_recently_added -> binding.filterChips.check(R.id.filter_new)
             R.id.filter_favorites -> binding.filterChips.check(R.id.filter_favorites)
             else -> binding.filterChips.check(R.id.filter_all)
         }
+        binding.sortButton.setOnClickListener {
+            SuyuMotion.pop(binding.sortButton)
+            showSortMenu(it)
+        }
+        updateSortButton()
         binding.filterChips.setOnCheckedStateChangeListener { _, checkedIds ->
             // Unchecking the private chip re-locks the shelf and hides it again.
             if (R.id.filter_private !in checkedIds && currentFilter == R.id.filter_private) {
                 lockPrivateShelf()
             }
             currentFilter = when (checkedIds.firstOrNull()) {
-                R.id.filter_alphabetical -> R.id.alphabetical
                 R.id.filter_recent -> R.id.filter_recently_played
                 R.id.filter_new -> R.id.filter_recently_added
                 R.id.filter_favorites -> R.id.filter_favorites
@@ -943,6 +966,39 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
         }, 160L)
     }
 
+    /** Sort is a menu of its own so it never competes with the filter chips. */
+    private fun showSortMenu(anchor: View) {
+        val popup = PopupMenu(requireContext(), anchor)
+        popup.menu.add(0, SORT_MENU_ALPHABETICAL, 0, R.string.home_filter_az)
+        popup.menu.add(0, SORT_MENU_DESCENDING, 1, R.string.sort_za)
+        popup.menu.setGroupCheckable(0, true, true)
+        popup.menu.findItem(SORT_MENU_ALPHABETICAL).isChecked =
+            currentSort == SORT_ALPHABETICAL
+        popup.menu.findItem(SORT_MENU_DESCENDING).isChecked =
+            currentSort == SORT_DESCENDING
+        popup.setOnMenuItemClickListener { item ->
+            currentSort = when (item.itemId) {
+                SORT_MENU_DESCENDING -> SORT_DESCENDING
+                else -> SORT_ALPHABETICAL
+            }
+            preferences.edit { putString(PREF_SORT_ORDER, currentSort) }
+            updateSortButton()
+            filterAndSearch()
+            true
+        }
+        popup.show()
+    }
+
+    private fun updateSortButton() {
+        if (_binding == null) return
+        val label = getString(
+            if (currentSort == SORT_DESCENDING) R.string.sort_za else R.string.home_filter_az
+        )
+        val description = getString(R.string.sort_games_current, label)
+        binding.sortButton.contentDescription = description
+        binding.sortButton.tooltipText = description
+    }
+
     private fun showViewMenu(anchor: View) {
         // Material 3 bottom sheet replaces the PopupMenu; selection lands in
         // onGameViewSelected below.
@@ -962,22 +1018,21 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
         }
     }
 
-    // Track current filter
+    // Track current filter and sort independently: filters pick membership, sort picks order.
     private var currentFilter = View.NO_ID
+    private var currentSort = SORT_ALPHABETICAL
 
     // R.id values are reassigned by AAPT2 on every build, so only stable string
     // identifiers may be persisted in SharedPreferences.
     private fun filterIdToString(id: Int): String = when (id) {
-        R.id.alphabetical -> "alphabetical"
         R.id.filter_recently_played -> "recently_played"
         R.id.filter_recently_added -> "recently_added"
         R.id.filter_favorites -> "favorites"
-        // The private shelf is a transient view, never a persisted sort.
+        // The private shelf is a transient view, never a persisted filter.
         else -> "none"
     }
 
     private fun stringToFilterId(value: String?): Int = when (value) {
-        "alphabetical" -> R.id.alphabetical
         "recently_played" -> R.id.filter_recently_played
         "recently_added" -> R.id.filter_recently_added
         "favorites" -> R.id.filter_favorites
@@ -1010,34 +1065,39 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
                 preferences.getLong(it.keyLastPlayedTime, 0L) <= recentCutoff
             }
         }
-        if (LibraryAppearance.favoritesFirst(requireContext())) {
-            // Stable partition: favorites keep their relative order above the rest.
-            working = working.partition { FavStore.has(it.path) }.let { (favs, rest) -> favs + rest }
-        }
-
+        // Filters only choose membership; the chosen sort decides their order.
         val filteredList: List<Game> = when (currentFilter) {
-            R.id.alphabetical -> working.sortedBy { it.title }
-            R.id.filter_recently_played -> {
-                working.filter {
-                    preferences.getLong(it.keyLastPlayedTime, 0L) > recentCutoff
-                }.sortedByDescending { preferences.getLong(it.keyLastPlayedTime, 0L) }
+            R.id.filter_recently_played -> working.filter {
+                preferences.getLong(it.keyLastPlayedTime, 0L) > recentCutoff
             }
-            R.id.filter_recently_added -> {
-                working.filter {
-                    preferences.getLong(it.keyAddedToLibraryTime, 0L) > recentCutoff
-                }.sortedByDescending { preferences.getLong(it.keyAddedToLibraryTime, 0L) }
+            R.id.filter_recently_added -> working.filter {
+                preferences.getLong(it.keyAddedToLibraryTime, 0L) > recentCutoff
             }
             R.id.filter_favorites -> working.filter { FavStore.has(it.path) }
             else -> working
         }
 
+        val ordered = when (currentSort) {
+            SORT_DESCENDING -> filteredList.sortedByDescending {
+                it.title.lowercase(Locale.ROOT)
+            }
+            else -> filteredList.sortedBy { it.title.lowercase(Locale.ROOT) }
+        }
+
+        // "Favorites first" stays a user customization on top of the chosen sort.
+        val sortedList = if (LibraryAppearance.favoritesFirst(requireContext())) {
+            ordered.partition { FavStore.has(it.path) }.let { (favs, rest) -> favs + rest }
+        } else {
+            ordered
+        }
+
         val searchTerm = binding.searchText.text.toString().trim().lowercase(Locale.ROOT)
         if (searchTerm.isEmpty()) {
-            submitFilteredGames(filteredList)
+            submitFilteredGames(sortedList)
             return
         }
 
-        val directMatches = filteredList.mapNotNull { game ->
+        val directMatches = sortedList.mapNotNull { game ->
             val title = game.title.lowercase(Locale.ROOT)
             val score = when {
                 title == searchTerm -> 4.0
@@ -1054,7 +1114,7 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
         }
 
         val searchAlgorithm = if (searchTerm.length > 1) Jaccard(2) else JaroWinkler()
-        val fuzzyMatches = filteredList.mapNotNull { game ->
+        val fuzzyMatches = sortedList.mapNotNull { game ->
             val title = game.title.lowercase(Locale.ROOT)
             val score = searchAlgorithm.similarity(searchTerm, title)
             if (score > 0.03) ScoredGame(score, game) else null

@@ -323,6 +323,9 @@
     <string name="home_games_count_one">%1$d game</string>
     <string name="home_filter_all">All</string>
     <string name="home_filter_az">A\u2013Z</string>
+    <string name="sort_games">Sort games</string>
+    <string name="sort_games_current">Sort games: %1$s</string>
+    <string name="sort_za">Z\u2013A</string>
     <string name="home_filter_recent">Recent</string>
     <string name="home_filter_new">New</string>
     <string name="home_filter_favorites">Favorites</string>

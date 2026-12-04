@@ -100,6 +100,23 @@
             tools:visibility="visible" />
 
         <com.google.android.material.card.MaterialCardView
+            android:id="@+id/sort_button"
+            style="@style/Widget.Suyu.IconButton"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="@string/sort_games"
+            android:tooltipText="@string/sort_games">
+
+            <ImageView
+                android:id="@+id/sort_icon"
+                android:layout_width="@dimen/m3_icon_size"
+                android:layout_height="@dimen/m3_icon_size"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_m3_sort_by_alpha"
+                app:tint="?attr/colorOnSurfaceVariant" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
             android:id="@+id/view_button"
             style="@style/Widget.Suyu.IconButton"
             android:contentDescription="@string/home_change_view"
@@ -270,13 +287,6 @@
                 android:layout_height="wrap_content"
                 android:checked="true"
                 android:text="@string/home_filter_all" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/filter_alphabetical"
-                style="@style/SuyuFilterChip"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/home_filter_az" />
 
             <com.google.android.material.chip.Chip
                 android:id="@+id/filter_recent"
