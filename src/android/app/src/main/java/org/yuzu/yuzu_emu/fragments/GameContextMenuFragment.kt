@@ -25,14 +25,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,6 +65,9 @@ import org.yuzu.yuzu_emu.utils.SakuraDialogs
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.PreferenceManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
@@ -111,7 +118,7 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
                     onPrivateToggled = { togglePrivate() },
                     onPlay = { launchGame() },
                     onProperties = { openProperties() },
-                    onRecompile = { confirmRecompile() }
+                    onRecompile = { recompileGame() }
                 )
             }
         }
@@ -230,55 +237,57 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
         runCatching { findNavController().navigate(action) }
     }
 
-    private fun confirmRecompile() {
-        val target = resolveGame() ?: return dismiss()
+    /**
+     * Queues the one-shot shader recompile marker, then launches. The caller holds a progress
+     * state while this suspend function runs; file work happens on IO so the sheet stays
+     * responsive.
+     */
+    private suspend fun recompileGame(): Boolean {
+        val target = resolveGame() ?: return false
         if (target.programIdHex == "0") {
             toast(R.string.recompile_gpu)
-            return
+            return false
         }
-        dismiss()
-        SakuraDialogs.builder(requireActivity())
-            .setTitle(R.string.recompile_gpu)
-            .setMessage(R.string.recompile_gpu_description)
-            .setNegativeButton(android.R.string.cancel, null)
-            .setPositiveButton(R.string.launch) { _, _ -> queueAndLaunch(target) }
-            .show()
-    }
 
-    private fun queueAndLaunch(game: Game) {
-        val cacheDir = File(
-            DirectoryInitialization.userDirectory,
-            "cache/shader/${game.programIdHex.lowercase()}"
-        )
-        val marker = File(cacheDir, "force_gpu_recompile.once")
-        val queued = runCatching {
-            (cacheDir.mkdirs() || cacheDir.isDirectory).also { created ->
-                if (created) marker.writeText("1")
-            }
-        }.getOrDefault(false)
-
-        if (queued) {
-            val preferences =
-                PreferenceManager.getDefaultSharedPreferences(YuzuApplication.appContext)
-            preferences.edit().putLong(game.keyLastPlayedTime, System.currentTimeMillis()).apply()
-            val action = HomeNavigationDirections.actionGlobalEmulationActivity(game, true)
+        val queued = withContext(Dispatchers.IO) {
+            val cacheDir = File(
+                DirectoryInitialization.userDirectory,
+                "cache/shader/${target.programIdHex.lowercase()}"
+            )
+            val marker = File(cacheDir, "force_gpu_recompile.once")
             runCatching {
-                val activity = activity as? AppCompatActivity ?: return@runCatching
-                Navigation.findNavController(activity, R.id.fragment_container).navigate(action)
-            }.onFailure {
-                Toast.makeText(
-                    YuzuApplication.appContext,
-                    R.string.recompile_gpu_queue_failed,
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        } else {
+                (cacheDir.mkdirs() || cacheDir.isDirectory).also { created ->
+                    if (created) marker.writeText("1")
+                }
+            }.getOrDefault(false)
+        }
+
+        if (!queued) {
             Toast.makeText(
                 YuzuApplication.appContext,
                 R.string.recompile_gpu_queue_failed,
                 Toast.LENGTH_LONG
             ).show()
+            return false
         }
+
+        val preferences =
+            PreferenceManager.getDefaultSharedPreferences(YuzuApplication.appContext)
+        preferences.edit().putLong(target.keyLastPlayedTime, System.currentTimeMillis()).apply()
+        val action = HomeNavigationDirections.actionGlobalEmulationActivity(target, true)
+        runCatching {
+            val activity = activity as? AppCompatActivity ?: return@runCatching
+            Navigation.findNavController(activity, R.id.fragment_container).navigate(action)
+        }.onFailure {
+            Toast.makeText(
+                YuzuApplication.appContext,
+                R.string.recompile_gpu_queue_failed,
+                Toast.LENGTH_LONG
+            ).show()
+            return false
+        }
+        dismiss()
+        return true
     }
 
     companion object {
@@ -309,10 +318,13 @@ private fun GameContextMenuContent(
     onPrivateToggled: () -> Boolean,
     onPlay: () -> Unit,
     onProperties: () -> Unit,
-    onRecompile: () -> Unit
+    onRecompile: suspend () -> Boolean
 ) {
     var pinned by remember { mutableStateOf(isPinned()) }
     var hidden by remember { mutableStateOf(isPrivate()) }
+    var showRecompileDialog by remember { mutableStateOf(false) }
+    var isRecompiling by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier
@@ -429,8 +441,61 @@ private fun GameContextMenuContent(
         GameActionRow(
             iconRes = R.drawable.ic_refresh,
             title = stringResource(R.string.recompile_gpu),
-            supporting = stringResource(R.string.recompile_gpu_description),
-            onClick = onRecompile
+            supporting = stringResource(
+                if (isRecompiling) {
+                    R.string.recompiling_shaders
+                } else {
+                    R.string.recompile_gpu_description
+                }
+            ),
+            enabled = !isRecompiling,
+            onClick = { showRecompileDialog = true },
+            trailing = if (isRecompiling) {
+                {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+            } else {
+                null
+            }
+        )
+    }
+
+    if (showRecompileDialog) {
+        AlertDialog(
+            onDismissRequest = { showRecompileDialog = false },
+            icon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_refresh),
+                    contentDescription = null
+                )
+            },
+            title = { Text(text = stringResource(R.string.recompile_gpu)) },
+            text = { Text(text = stringResource(R.string.recompile_gpu_description)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRecompileDialog = false
+                        scope.launch {
+                            isRecompiling = true
+                            try {
+                                onRecompile()
+                            } finally {
+                                isRecompiling = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(text = stringResource(R.string.launch))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRecompileDialog = false }) {
+                    Text(text = stringResource(android.R.string.cancel))
+                }
+            }
         )
     }
 }

@@ -338,6 +338,7 @@
     <string name="game_properties_description">Per-game settings, add-ons, metadata and play time.</string>
     <string name="recompile_gpu">Recompile shaders</string>
     <string name="recompile_gpu_description">Recompile this game\'s saved shaders and rebuild its GPU pipelines before gameplay starts. Use this after changing drivers or if graphics are corrupted. The first launch may take longer.</string>
+    <string name="recompiling_shaders">Recompiling shaders\u2026</string>
     <string name="recompile_gpu_queue_failed">Couldn\'t queue the shader recompile. Check that the cache directory is writable.</string>
     <string name="empty_state_eyebrow">A LITTLE ROOM TO PLAY</string>
     <string name="empty_library_title">Your library is waiting</string>
