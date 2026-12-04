@@ -66,7 +66,8 @@ public:
 
     void Finish();
 
-    StagingBufferRef UploadStagingBuffer(size_t size, bool deferred = false);
+    StagingBufferRef UploadStagingBuffer(size_t size, bool deferred = false,
+                                         bool bypass_stream = false);
 
     StagingBufferRef DownloadStagingBuffer(size_t size, bool deferred = false);
 

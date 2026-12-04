@@ -1076,8 +1076,13 @@ void TextureCacheRuntime::Finish() {
     scheduler.Finish();
 }
 
-StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool deferred) {
-    return staging_buffer_pool.Request(size, MemoryUsage::Upload, deferred);
+StagingBufferRef TextureCacheRuntime::UploadStagingBuffer(size_t size, bool deferred,
+                                                          bool bypass_stream) {
+    // Texture uploads (especially CPU-decoded BCn/ASTC) bypass the shared stream ring: they are
+    // large and bursty, and the ring is also bound directly as vertex/index/uniform storage by
+    // the buffer cache. Sharing it showed up as black geometry and random noise on Mali
+    // (in-flight vertex/uniform data overwritten by decoded-texture staging).
+    return staging_buffer_pool.Request(size, MemoryUsage::Upload, deferred, bypass_stream);
 }
 
 StagingBufferRef TextureCacheRuntime::DownloadStagingBuffer(size_t size, bool deferred) {

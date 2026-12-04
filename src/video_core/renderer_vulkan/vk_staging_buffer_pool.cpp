@@ -121,8 +121,15 @@ StagingBufferPool::StagingBufferPool(const Device& device_, MemoryAllocator& mem
 
 StagingBufferPool::~StagingBufferPool() = default;
 
-StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
-    if (!deferred && usage == MemoryUsage::Upload && size <= region_size) {
+StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred,
+                                            bool bypass_stream) {
+    // bypass_stream: dedicate a staging buffer instead of the shared stream ring. Used for
+    // CPU-decoded texture uploads (BCn/ASTC): they are large and bursty, and filling the ring
+    // that vertex/index/uniform fast paths bind from churns wrap-around boundaries every frame.
+    // On Mali-class drivers this showed up as black geometry and random noise (in-flight
+    // vertex/uniform data being overwritten); see the fix in the native NieR Android port and
+    // docs/MaliR44Study.md.
+    if (!bypass_stream && !deferred && usage == MemoryUsage::Upload && size <= region_size) {
         return GetStreamBuffer(size);
     }
     return GetStagingBuffer(size, usage, deferred);

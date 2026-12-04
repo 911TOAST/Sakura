@@ -1476,7 +1476,7 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         QueueAsyncUnswizzle(image, image_id);
         return;
     }
-    auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image));
+    auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image), false, true);
     UploadImageContents(image, staging);
     runtime.InsertUploadMemoryBarrier();
 }
@@ -1759,7 +1759,7 @@ void TextureCache<P>::TickAsyncDecode() {
             continue;
         }
         Image& image = slot_images[async_decode->image_id];
-        auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image));
+        auto staging = runtime.UploadStagingBuffer(MapSizeBytes(image), false, true);
         std::memcpy(staging.mapped_span.data(), async_decode->decoded_data.data(),
                     async_decode->decoded_data.size());
         image.UploadMemory(staging, FixSmallVectorADL(async_decode->copies));
