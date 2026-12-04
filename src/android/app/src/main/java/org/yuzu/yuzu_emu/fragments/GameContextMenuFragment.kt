@@ -14,10 +14,13 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -28,6 +31,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -254,10 +259,7 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
     }
 }
 
-/**
- * The sheet body. Rows are still inline here; they become one reusable row composable in the
- * next change.
- */
+/** The sheet body, built from the shared [GameActionRow] so every action looks the same. */
 @Composable
 private fun GameContextMenuContent(
     gameTitle: String,
@@ -285,148 +287,100 @@ private fun GameContextMenuContent(
             color = MaterialTheme.colorScheme.onSurface
         )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clickable(onClick = onProperties)
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_settings),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.game_properties),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = stringResource(R.string.game_properties_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        GameActionRow(
+            iconRes = R.drawable.ic_settings,
+            title = stringResource(R.string.game_properties),
+            supporting = stringResource(R.string.game_properties_description),
+            onClick = onProperties
+        )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clickable(onClick = { pinned = onPinToggled() })
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_m3_favorite),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp)
-            ) {
-                Text(
-                    text = stringResource(
-                        if (pinned) R.string.unpin_favorite else R.string.pin_favorite
-                    ),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = stringResource(
-                        if (pinned) {
-                            R.string.unpin_favorite_description
-                        } else {
-                            R.string.pin_favorite_description
-                        }
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        GameActionRow(
+            iconRes = R.drawable.ic_m3_favorite,
+            title = stringResource(
+                if (pinned) R.string.unpin_favorite else R.string.pin_favorite
+            ),
+            supporting = stringResource(
+                if (pinned) {
+                    R.string.unpin_favorite_description
+                } else {
+                    R.string.pin_favorite_description
+                }
+            ),
+            onClick = { pinned = onPinToggled() }
+        )
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clickable(onClick = { hidden = onPrivateToggled() })
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_m3_visibility_off),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp)
-            ) {
-                Text(
-                    text = stringResource(
-                        if (hidden) R.string.private_remove else R.string.private_add
-                    ),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = stringResource(
-                        if (hidden) {
-                            R.string.private_remove_description
-                        } else {
-                            R.string.private_add_description
-                        }
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        GameActionRow(
+            iconRes = R.drawable.ic_m3_visibility_off,
+            title = stringResource(
+                if (hidden) R.string.private_remove else R.string.private_add
+            ),
+            supporting = stringResource(
+                if (hidden) {
+                    R.string.private_remove_description
+                } else {
+                    R.string.private_add_description
+                }
+            ),
+            onClick = { hidden = onPrivateToggled() }
+        )
 
-        Row(
+        GameActionRow(
+            iconRes = R.drawable.ic_refresh,
+            title = stringResource(R.string.recompile_gpu),
+            supporting = stringResource(R.string.recompile_gpu_description),
+            onClick = onRecompile
+        )
+    }
+}
+
+/**
+ * One action row: 24 dp leading icon, a headline plus supporting text, uniform vertical padding
+ * and a full-width ripple. The row is a single tap target with at least a 48 dp minimum height.
+ */
+@Composable
+private fun GameActionRow(
+    iconRes: Int,
+    title: String,
+    supporting: String,
+    onClick: () -> Unit,
+    tint: Color = MaterialTheme.colorScheme.primary,
+    enabled: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(24.dp)
+        )
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clickable(onClick = onRecompile)
-                .padding(vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .weight(1f)
+                .padding(start = 16.dp)
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_refresh),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
             )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.recompile_gpu),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = stringResource(R.string.recompile_gpu_description),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = supporting,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (trailing != null) {
+            Spacer(modifier = Modifier.width(8.dp))
+            trailing()
         }
     }
 }
