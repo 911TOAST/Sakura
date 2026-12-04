@@ -70,6 +70,10 @@ u32 ConvertedBytesPerBlock(VideoCore::Surface::PixelFormat pixel_format) {
     case PixelFormat::BC6H_SFLOAT:
     case PixelFormat::BC6H_UFLOAT:
         return 8;
+    case PixelFormat::B10G11R11_FLOAT:
+        // Mali promotion: the host image is RGBA16F (8 bytes/texel) while guest memory keeps
+        // the packed 4-byte R11G11B10 layout. Only consumed for images flagged Converted.
+        return 8;
     default:
         return 4;
     }

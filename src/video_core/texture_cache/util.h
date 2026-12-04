@@ -75,6 +75,19 @@ void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8
 [[nodiscard]] boost::container::small_vector<BufferImageCopy, 16> FullDownloadCopies(
     const ImageInfo& info);
 
+/// True when this image is a Mali-promoted B10G11R11_FLOAT surface (RGBA16F host image,
+/// 4-byte R11G11B10 guest layout) whose downloads need host-sized copies and pack-back.
+[[nodiscard]] bool NeedsPromotedDownload(const ImageBase& image) noexcept;
+
+/// Scale guest-byte-based copies (4 bytes/texel) to the promoted host layout (8 bytes/texel)
+/// for CopyImageToBuffer on a promoted B10G11R11_FLOAT image.
+[[nodiscard]] boost::container::small_vector<BufferImageCopy, 16> PromotedHostDownloadCopies(
+    std::span<const BufferImageCopy> copies);
+
+/// Pack downloaded RGBA16F host regions back into the guest R11G11B10 layout, in place, and
+/// restore the copies to guest byte offsets for the subsequent SwizzleImage.
+void PackPromotedR11G11B10Download(std::span<u8> data, std::span<BufferImageCopy> copies);
+
 [[nodiscard]] Extent3D MipSize(Extent3D size, u32 level);
 
 [[nodiscard]] Extent3D MipBlockSize(const ImageInfo& info, u32 level);

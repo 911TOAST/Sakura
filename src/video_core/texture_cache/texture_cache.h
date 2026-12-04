@@ -157,6 +157,7 @@ void TextureCache<P>::RunGarbageCollector() {
         CopiesList copies;
         GPUVAddr gpu_addr;
         ImageInfo info;
+        bool promoted = false;
     };
     boost::container::small_vector<PendingEviction, 4> evict_pending;
     const auto DrainEvictions = [this, &evict_pending]() {
@@ -165,7 +166,13 @@ void TextureCache<P>::RunGarbageCollector() {
         }
         runtime.Finish();
         for (const PendingEviction& entry : evict_pending) {
-            SwizzleImage(*gpu_memory, entry.gpu_addr, entry.info, entry.copies,
+            auto copies = entry.copies;
+            if (entry.promoted) {
+                // Promoted B10G11R11 (RGBA16F host image): pack the 8 bytes/texel download
+                // back into the 4 bytes/texel guest layout before writing guest memory.
+                PackPromotedR11G11B10Download(entry.map.mapped_span, std::span{copies});
+            }
+            SwizzleImage(*gpu_memory, entry.gpu_addr, entry.info, copies,
                          entry.map.mapped_span, swizzle_data_buffer);
         }
         evict_pending.clear();
@@ -195,11 +202,17 @@ void TextureCache<P>::RunGarbageCollector() {
             return false;
         }
         if (must_download) {
-            auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
+            const bool promoted = NeedsPromotedDownload(image);
+            auto map = runtime.DownloadStagingBuffer(promoted ? image.converted_size_bytes
+                                                              : image.unswizzled_size_bytes);
             const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
-            image.DownloadMemory(map, copies);
+            if (promoted) {
+                image.DownloadMemory(map, FixSmallVectorADL(PromotedHostDownloadCopies(copies)));
+            } else {
+                image.DownloadMemory(map, copies);
+            }
             evict_pending.push_back(
-                PendingEviction{map, std::move(copies), image.gpu_addr, image.info});
+                PendingEviction{map, std::move(copies), image.gpu_addr, image.info, promoted});
             if (evict_pending.size() >= 4) {
                 DrainEvictions();
             }
@@ -782,6 +795,7 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         u64 sync_end = 0;
         u64 sync_tick = 0;
         bool synced = false;
+        bool promoted = false;
     };
     boost::container::small_vector<PendingDownload, 4> pending;
     u64 pending_bytes = 0;
@@ -789,6 +803,11 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         runtime.Finish();
         for (PendingDownload& entry : pending) {
             Image& image = slot_images[entry.image_id];
+            if (entry.promoted) {
+                // Promoted B10G11R11 (RGBA16F host image): pack the 8 bytes/texel download
+                // back into the 4 bytes/texel guest layout before writing guest memory.
+                PackPromotedR11G11B10Download(entry.map.mapped_span, std::span{entry.copies});
+            }
             SwizzleImage(*gpu_memory, image.gpu_addr, image.info, entry.copies,
                          entry.map.mapped_span, swizzle_data_buffer);
             if (entry.synced) {
@@ -805,7 +824,9 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
         if (governor_enabled) {
             partial_copy = PartialRowCopy(image, req_begin, req_end);
         }
-        auto map = runtime.DownloadStagingBuffer(image.unswizzled_size_bytes);
+        auto map = runtime.DownloadStagingBuffer(NeedsPromotedDownload(image)
+                                                     ? image.converted_size_bytes
+                                                     : image.unswizzled_size_bytes);
         // Same tick-capture point as the legacy GpuModified clear below: any GPU write the
         // cache learns about after this line raises modification_tick above the captured
         // value and expires the recorded span, keeping the skip envelope identical to the
@@ -819,15 +840,21 @@ void TextureCache<P>::DownloadMemory(DAddr cpu_addr, size_t size) {
             copies.push_back(*partial_copy);
             image.DownloadMemory(map, copies);
             pending.push_back(PendingDownload{image_id, map, std::move(copies), req_begin,
-                                              req_end, sync_tick, true});
+                                              req_end, sync_tick, true, false});
         } else {
             const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
+            const bool promoted = NeedsPromotedDownload(image);
             image.flags &= ~ImageFlagBits::GpuModified;
-            image.DownloadMemory(map, copies);
-            pending.push_back(
-                PendingDownload{image_id, map, std::move(copies), 0, 0, sync_tick, false});
+            if (promoted) {
+                image.DownloadMemory(map, FixSmallVectorADL(PromotedHostDownloadCopies(copies)));
+            } else {
+                image.DownloadMemory(map, copies);
+            }
+            pending.push_back(PendingDownload{image_id, map, std::move(copies), 0, 0, sync_tick,
+                                              false, promoted});
         }
-        pending_bytes += image.unswizzled_size_bytes;
+        pending_bytes += NeedsPromotedDownload(image) ? image.converted_size_bytes
+                                                      : image.unswizzled_size_bytes;
         if (pending.size() >= DownloadBatchImages || pending_bytes >= DownloadBatchBytes) {
             DrainPending();
         }
@@ -1211,8 +1238,11 @@ void TextureCache<P>::CommitAsyncFlushes() {
         bool any_none_dma = false;
         for (PendingDownload& download_info : download_ids) {
             if (download_info.is_swizzle) {
-                total_size_bytes +=
-                    Common::AlignUp(slot_images[download_info.object_id].unswizzled_size_bytes, 64);
+                const ImageBase& image = slot_images[download_info.object_id];
+                total_size_bytes += Common::AlignUp(
+                    NeedsPromotedDownload(image) ? image.converted_size_bytes
+                                                 : image.unswizzled_size_bytes,
+                    64);
                 any_none_dma = true;
                 download_info.async_buffer_id = last_async_buffer_id;
             }
@@ -1224,8 +1254,16 @@ void TextureCache<P>::CommitAsyncFlushes() {
                 if (download_info.is_swizzle) {
                     Image& image = slot_images[download_info.object_id];
                     const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
-                    image.DownloadMemory(download_map, copies);
-                    download_map.offset += Common::AlignUp(image.unswizzled_size_bytes, 64);
+                    if (NeedsPromotedDownload(image)) {
+                        image.DownloadMemory(
+                            download_map, FixSmallVectorADL(PromotedHostDownloadCopies(copies)));
+                    } else {
+                        image.DownloadMemory(download_map, copies);
+                    }
+                    download_map.offset += Common::AlignUp(
+                        NeedsPromotedDownload(image) ? image.converted_size_bytes
+                                                     : image.unswizzled_size_bytes,
+                        64);
                 }
             }
             uncommitted_async_buffers.emplace_back(download_map);
@@ -1257,10 +1295,22 @@ void TextureCache<P>::PopAsyncFlushes() {
             if (download_info.is_swizzle) {
                 const ImageBase& image = slot_images[download_info.object_id];
                 const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
-                download_buffer.offset -= Common::AlignUp(image.unswizzled_size_bytes, 64);
+                download_buffer.offset -= Common::AlignUp(
+                    NeedsPromotedDownload(image) ? image.converted_size_bytes
+                                                 : image.unswizzled_size_bytes,
+                    64);
                 std::span<u8> download_span =
                     download_buffer.mapped_span.subspan(download_buffer.offset);
-                SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+                if (NeedsPromotedDownload(image)) {
+                    // Promoted B10G11R11 (RGBA16F host image): pack back to the guest
+                    // R11G11B10 layout before SwizzleImage writes guest memory.
+                    auto packed_copies = copies;
+                    PackPromotedR11G11B10Download(download_span, std::span{packed_copies});
+                    SwizzleImage(*gpu_memory, image.gpu_addr, image.info, packed_copies,
+                                 download_span, swizzle_data_buffer);
+                } else {
+                    SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+                }
             } else {
                 const BufferDownload& buffer_info = slot_buffer_downloads[download_info.object_id];
                 std::span<u8> download_span =
@@ -1284,7 +1334,9 @@ void TextureCache<P>::PopAsyncFlushes() {
         size_t total_size_bytes = 0;
         for (const PendingDownload& download_info : download_ids) {
             if (download_info.is_swizzle) {
-                total_size_bytes += slot_images[download_info.object_id].unswizzled_size_bytes;
+                const ImageBase& image = slot_images[download_info.object_id];
+                total_size_bytes += NeedsPromotedDownload(image) ? image.converted_size_bytes
+                                                                 : image.unswizzled_size_bytes;
             }
         }
         auto download_map = runtime.DownloadStagingBuffer(total_size_bytes);
@@ -1295,8 +1347,14 @@ void TextureCache<P>::PopAsyncFlushes() {
             }
             Image& image = slot_images[download_info.object_id];
             const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
-            image.DownloadMemory(download_map, copies);
-            download_map.offset += image.unswizzled_size_bytes;
+            if (NeedsPromotedDownload(image)) {
+                image.DownloadMemory(download_map,
+                                     FixSmallVectorADL(PromotedHostDownloadCopies(copies)));
+            } else {
+                image.DownloadMemory(download_map, copies);
+            }
+            download_map.offset += NeedsPromotedDownload(image) ? image.converted_size_bytes
+                                                                : image.unswizzled_size_bytes;
         }
         // Wait for downloads to finish
         runtime.Finish();
@@ -1308,9 +1366,21 @@ void TextureCache<P>::PopAsyncFlushes() {
             }
             const ImageBase& image = slot_images[download_info.object_id];
             const auto copies = FixSmallVectorADL(FullDownloadCopies(image.info));
-            SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
-            download_map.offset += image.unswizzled_size_bytes;
-            download_span = download_span.subspan(image.unswizzled_size_bytes);
+            const size_t staging_size = NeedsPromotedDownload(image)
+                                            ? image.converted_size_bytes
+                                            : image.unswizzled_size_bytes;
+            if (NeedsPromotedDownload(image)) {
+                // Promoted B10G11R11 (RGBA16F host image): pack back to the guest
+                // R11G11B10 layout before SwizzleImage writes guest memory.
+                auto packed_copies = copies;
+                PackPromotedR11G11B10Download(download_span, std::span{packed_copies});
+                SwizzleImage(*gpu_memory, image.gpu_addr, image.info, packed_copies,
+                             download_span, swizzle_data_buffer);
+            } else {
+                SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
+            }
+            download_map.offset += staging_size;
+            download_span = download_span.subspan(staging_size);
         }
         committed_downloads.pop_front();
     }
@@ -1326,6 +1396,12 @@ ImageId TextureCache<P>::DmaImageId(const Tegra::DMA::ImageOperand& operand, boo
     auto& image = slot_images[dst_id];
     if (False(image.flags & ImageFlagBits::GpuModified)) {
         // No need to waste time on an image that's synced with guest
+        return NULL_IMAGE_ID;
+    }
+    if (True(image.flags & ImageFlagBits::Converted)) {
+        // Promoted-format images (e.g. Mali B10G11R11 -> RGBA16F) need the CPU conversion
+        // path around buffer-image copies; the DMA fast path would copy guest-sized data
+        // against an 8 bytes/texel host image. Fall back to the emulated path.
         return NULL_IMAGE_ID;
     }
     if (image.info.type == ImageType::e3D) {

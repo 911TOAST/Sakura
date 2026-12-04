@@ -1637,6 +1637,16 @@ bool TextureCacheRuntime::IsFormatScalable(PixelFormat format) {
 
 void TextureCacheRuntime::CopyImage(Image& dst, Image& src,
                                     std::span<const VideoCommon::ImageCopy> copies) {
+    if (src.info.format != dst.info.format &&
+        (src.info.format == PixelFormat::B10G11R11_FLOAT ||
+         dst.info.format == PixelFormat::B10G11R11_FLOAT) &&
+        device.IsMali()) {
+        // On Mali a B10G11R11 image is promoted to RGBA16F (8 bytes/texel host) while the
+        // other side of the copy is a 4 bytes/texel format. A raw VkImageCopy would be
+        // invalid; there is no compatible reinterpret view either. Drop the copy rather than
+        // corrupt the target: the aliased image re-uploads from guest memory on next use.
+        return;
+    }
     // As per the size-compatible formats section of vulkan, copy manually via ReinterpretImage
     // these images that aren't size-compatible
     if (BytesPerBlock(src.info.format) != BytesPerBlock(dst.info.format)) {
@@ -1834,6 +1844,16 @@ Image::Image(TextureCacheRuntime& runtime_, const ImageInfo& info_, GPUVAddr gpu
             // stalled the draw path for the whole encode and was the BCn->ASTC upload stutter.
             flags |= VideoCommon::ImageFlagBits::AsynchronousDecode;
         }
+    }
+    if (info.format == PixelFormat::B10G11R11_FLOAT && info.type != ImageType::Buffer &&
+        info.type != ImageType::Linear && runtime->device.IsMali()) {
+        // Mali B10G11R11 promotion: the host image is RGBA16F (8 bytes/texel) while guest
+        // memory stays packed R11G11B10 (4 bytes/texel). Route uploads through the CPU
+        // conversion path (ConvertImage expands R11G11B10 -> RGBA16F) and downloads through
+        // the pack-back path (PackPromotedR11G11B10Download) so buffer-image copies always
+        // match the actual image texel size.
+        flags |= VideoCommon::ImageFlagBits::Converted;
+        flags |= VideoCommon::ImageFlagBits::CostlyLoad;
     }
     if (runtime->device.HasDebuggingToolAttached()) {
         original_image.SetObjectNameEXT(VideoCommon::Name(*this).c_str());

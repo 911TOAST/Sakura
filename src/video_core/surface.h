@@ -227,6 +227,12 @@ u64 TranscodedAstcSize(u64 base_size, PixelFormat format);
 /// device is known; read by the BCn->ASTC recompression decision so the format choice and the
 /// upload transcode always agree.
 void SetBcnToAstcDeviceSupported(bool supported);
+/// Records whether the host promotes Maxwell B10G11R11_FLOAT surfaces to RGBA16F. Set by the
+/// Vulkan backend once the device is known; read by the view/copy compatibility tables so
+/// format reinterprets never alias a promoted (8 bpp) image with a 4 bpp view class.
+void SetB10G11R11Promoted(bool promoted);
+/// True when B10G11R11_FLOAT surfaces are backed by RGBA16F on this device.
+bool IsB10G11R11Promoted();
 /// True when a guest BCn colour format should be recompressed to native ASTC 4x4 at upload: the
 /// experimental toggle is on, the device samples ASTC, and the format is an LDR colour BCn format
 /// (BC1/BC2/BC3/BC7). Single/dual-channel and HDR BCn formats keep their existing transcode.

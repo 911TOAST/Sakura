@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstring>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -578,6 +580,259 @@ void SwizzleBlockLinearImage(Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr
 
 } // Anonymous namespace
 
+namespace {
+
+// ---- Maxwell B10G11R11_FLOAT -> RGBA16F promotion (Mali) -----------------------------
+// The host image is RGBA16F (8 bytes/texel) while guest memory keeps the packed 4-byte
+// R11G11B10 layout. These helpers expand uploads and pack downloads; the image itself is
+// flagged Converted so the normal converted-path sizing (converted_size_bytes) is used.
+
+[[nodiscard]] float F11ToF32(u32 value) {
+    value &= 0x7FF;
+    const u32 sign = 0; // R11G11B10 is unsigned
+    const u32 exponent = (value >> 6) & 0x1F;
+    const u32 mantissa = value & 0x3F;
+    u32 bits;
+    if (exponent == 0x1F) {
+        bits = (sign << 31) | 0x7F800000u | (mantissa << 17); // inf / nan preserved
+    } else if (exponent == 0) {
+        if (mantissa == 0) {
+            bits = sign << 31;
+        } else {
+            // Subnormal: normalize
+            u32 e = 0;
+            u32 m = mantissa;
+            while ((m & 0x40) == 0) {
+                m <<= 1;
+                ++e;
+            }
+            m &= 0x3F;
+            bits = (sign << 31) | ((127 - 15 - e + 1) << 23) | (m << 17);
+        }
+    } else {
+        bits = (sign << 31) | ((exponent - 15 + 127) << 23) | (mantissa << 17);
+    }
+    return std::bit_cast<f32>(bits);
+}
+
+[[nodiscard]] float F10ToF32(u32 value) {
+    value &= 0x3FF;
+    const u32 exponent = (value >> 5) & 0x1F;
+    const u32 mantissa = value & 0x1F;
+    u32 bits;
+    if (exponent == 0x1F) {
+        bits = 0x7F800000u | (mantissa << 17);
+    } else if (exponent == 0) {
+        if (mantissa == 0) {
+            bits = 0;
+        } else {
+            u32 e = 0;
+            u32 m = mantissa;
+            while ((m & 0x20) == 0) {
+                m <<= 1;
+                ++e;
+            }
+            m &= 0x1F;
+            bits = ((127 - 15 - e + 1) << 23) | (m << 18);
+        }
+    } else {
+        bits = ((exponent - 15 + 127) << 23) | (mantissa << 18);
+    }
+    return std::bit_cast<f32>(bits);
+}
+
+[[nodiscard]] u16 F32ToF16(float value) {
+    const u32 bits = std::bit_cast<u32>(value);
+    const u32 sign = (bits >> 16) & 0x8000;
+    s32 exponent = static_cast<s32>((bits >> 23) & 0xFF) - 127 + 15;
+    u32 mantissa = bits & 0x007FFFFF;
+    if ((bits & 0x7F800000u) == 0x7F800000u) {
+        // Inf / NaN
+        return static_cast<u16>(sign | 0x7C00u | (mantissa ? 0x0200u : 0));
+    }
+    if (exponent >= 0x1F) {
+        // Overflow -> infinity (bloom values far beyond half range clamp to inf, matching
+        // what an actual RGBA16F render target would have stored)
+        return static_cast<u16>(sign | 0x7C00u);
+    }
+    if (exponent <= 0) {
+        if (exponent < -10) {
+            return static_cast<u16>(sign);
+        }
+        mantissa = (mantissa | 0x00800000u) >> (1 - exponent);
+        // Round to nearest even
+        const u32 rounding = mantissa & 0x00001FFFu;
+        mantissa >>= 13;
+        mantissa = (mantissa + ((rounding > 0x1000u) ? 1 : 0)) & 0x03FFu;
+        return static_cast<u16>(sign | mantissa);
+    }
+    // Round to nearest even
+    const u32 rounding = mantissa & 0x00001FFFu;
+    mantissa >>= 13;
+    mantissa = (mantissa + ((rounding > 0x1000u) ? 1 : ((rounding == 0x1000u && (mantissa & 1)) ? 1 : 0))) & 0x03FFu;
+    u32 result = sign | (static_cast<u32>(exponent) << 10) | mantissa;
+    if (mantissa == 0 && rounding >= 0x1000u) {
+        // Mantissa overflowed into the exponent
+        result = sign | ((static_cast<u32>(exponent) + 1) << 10);
+    }
+    return static_cast<u16>(result);
+}
+
+[[nodiscard]] float F16ToF32(u16 value) {
+    const u32 sign = static_cast<u32>(value & 0x8000) << 16;
+    const u32 exponent = (value >> 10) & 0x1F;
+    const u32 mantissa = value & 0x3FF;
+    u32 bits;
+    if (exponent == 0x1F) {
+        bits = sign | 0x7F800000u | (mantissa << 13);
+    } else if (exponent == 0) {
+        if (mantissa == 0) {
+            bits = sign;
+        } else {
+            u32 e = 0;
+            u32 m = mantissa;
+            while ((m & 0x400) == 0) {
+                m <<= 1;
+                ++e;
+            }
+            m &= 0x3FF;
+            bits = sign | ((127 - 15 - e + 1) << 23) | (m << 13);
+        }
+    } else {
+        bits = sign | ((exponent - 15 + 127) << 23) | (mantissa << 13);
+    }
+    return std::bit_cast<f32>(bits);
+}
+
+// Float -> packed 11-bit (5 exp, 6 mantissa) / 10-bit (5 exp, 5 mantissa), R11G11B10 layout.
+// Values beyond the format range clamp to inf/0x7FF, matching hardware write behaviour.
+[[nodiscard]] u32 F32ToF11(float value) {
+    const u32 bits = std::bit_cast<u32>(value);
+    if (bits >> 31) {
+        // R11G11B10 is unsigned; hardware clamps negative writes to 0.
+        return 0;
+    }
+    const s32 exponent = static_cast<s32>((bits >> 23) & 0xFF) - 127 + 15;
+    u32 mantissa = (bits >> 17) & 0x3F;
+    if ((bits & 0x7F800000u) == 0x7F800000u) {
+        return 0x7FF;
+    }
+    if (exponent >= 0x1F) {
+        return 0x7FF;
+    }
+    if (exponent <= 0) {
+        if (exponent < -6) {
+            return 0;
+        }
+        // Subnormal: (implicit 1 | mantissa) >> (3 - unbiased exponent)
+        mantissa = ((bits & 0x007FFFFFu) | 0x00800000u) >> (17 + 1 - exponent);
+        return mantissa & 0x7FF;
+    }
+    return static_cast<u32>(((static_cast<u32>(exponent) & 0x1F) << 6) | mantissa) & 0x7FF;
+}
+
+[[nodiscard]] u32 F32ToF10(float value) {
+    const u32 bits = std::bit_cast<u32>(value);
+    if (bits >> 31) {
+        return 0;
+    }
+    const s32 exponent = static_cast<s32>((bits >> 23) & 0xFF) - 127 + 15;
+    u32 mantissa = (bits >> 18) & 0x1F;
+    if ((bits & 0x7F800000u) == 0x7F800000u) {
+        return 0x3FF;
+    }
+    if (exponent >= 0x1F) {
+        return 0x3FF;
+    }
+    if (exponent <= 0) {
+        if (exponent < -5) {
+            return 0;
+        }
+        mantissa = ((bits & 0x007FFFFFu) | 0x00800000u) >> (19 - exponent);
+        return mantissa & 0x3FF;
+    }
+    return static_cast<u32>(((static_cast<u32>(exponent) & 0x1F) << 5) | mantissa) & 0x3FF;
+}
+
+void ExpandR11G11B10ToRGBA16F(std::span<const u8> input, std::span<u8> output,
+                              BufferImageCopy& copy) {
+    const u32 width = copy.image_extent.width;
+    const u32 height = copy.image_extent.height;
+    const u32 depth_layers =
+        copy.image_extent.depth * copy.image_subresource.num_layers;
+    const size_t texels = static_cast<size_t>(width) * height * depth_layers;
+    ASSERT(input.size() >= texels * 4 && output.size() >= texels * 8);
+    const u32 row_length = copy.buffer_row_length ? copy.buffer_row_length : width;
+    for (u32 slice = 0; slice < depth_layers; ++slice) {
+        const size_t slice_base = static_cast<size_t>(slice) * row_length * height;
+        for (u32 row = 0; row < height; ++row) {
+            const size_t row_base = slice_base + static_cast<size_t>(row) * row_length;
+            for (u32 x = 0; x < width; ++x) {
+                u32 packed = 0;
+                std::memcpy(&packed, input.data() + (row_base + x) * 4, sizeof(packed));
+                const float r = F11ToF32(packed & 0x7FF);
+                const float g = F11ToF32((packed >> 11) & 0x7FF);
+                const float b = F10ToF32((packed >> 22) & 0x3FF);
+                const u16 rgba16f[4] = {F32ToF16(r), F32ToF16(g), F32ToF16(b),
+                                        0x3C00 /* 1.0f */};
+                std::memcpy(output.data() + (row_base + x) * 8, rgba16f, sizeof(rgba16f));
+            }
+        }
+    }
+}
+
+} // namespace
+
+bool NeedsPromotedDownload(const ImageBase& image) noexcept {
+    return VideoCore::Surface::IsB10G11R11Promoted() &&
+           image.info.format == VideoCore::Surface::PixelFormat::B10G11R11_FLOAT &&
+           True(image.flags & ImageFlagBits::Converted);
+}
+
+void PackPromotedR11G11B10Download(std::span<u8> data, std::span<BufferImageCopy> copies) {
+    // Pack downloaded RGBA16F (8 bytes/texel) host regions back into the guest R11G11B10
+    // layout (4 bytes/texel), in place. Safe in place: the write pointer (4 * i) never passes
+    // the read pointer (8 * i) and each source dword is fully loaded before the destination
+    // dword is stored. Copies are in ascending offset order, so an earlier copy's write range
+    // [g, g+n) never reaches a later copy's read range [2g', 2g'+2n') for full-download mip
+    // chains (g' >= g+n implies 2g' > g+n).
+    for (BufferImageCopy& copy : copies) {
+        const u32 width = copy.image_extent.width;
+        const u32 height = copy.image_extent.height;
+        const u32 depth_layers =
+            copy.image_extent.depth * copy.image_subresource.num_layers;
+        const u32 row_length = copy.buffer_row_length ? copy.buffer_row_length : width;
+        const size_t texels = static_cast<size_t>(width) * height * depth_layers;
+        ASSERT(static_cast<size_t>(copy.buffer_offset) + texels * 8 <= data.size());
+        u8* base = data.data() + copy.buffer_offset;
+        for (size_t i = 0; i < texels; ++i) {
+            u16 rgba16f[4];
+            std::memcpy(rgba16f, base + i * 8, sizeof(rgba16f));
+            const u32 r11 = F32ToF11(F16ToF32(rgba16f[0]));
+            const u32 g11 = F32ToF11(F16ToF32(rgba16f[1]));
+            const u32 b10 = F32ToF10(F16ToF32(rgba16f[2]));
+            const u32 packed = r11 | (g11 << 11) | (b10 << 22);
+            std::memcpy(base + i * 4, &packed, sizeof(packed));
+        }
+        // Restore the guest-byte layout so SwizzleImage can consume the copies unchanged.
+        copy.buffer_offset /= 2;
+        copy.buffer_size /= 2;
+    }
+}
+
+boost::container::small_vector<BufferImageCopy, 16>
+PromotedHostDownloadCopies(std::span<const BufferImageCopy> copies) {
+    // Guest copies are byte-based at 4 bytes/texel; the promoted host image is 8 bytes/texel.
+    // B10G11R11 is a uniform 1x1-block format, so doubling byte offsets and sizes converts the
+    // layout; texel counts (row length / image extent) are unchanged.
+    boost::container::small_vector<BufferImageCopy, 16> result(copies.begin(), copies.end());
+    for (BufferImageCopy& copy : result) {
+        copy.buffer_offset *= 2;
+        copy.buffer_size *= 2;
+    }
+    return result;
+}
+
 u32 CalculateGuestSizeInBytes(const ImageInfo& info) noexcept {
     if (info.type == ImageType::Buffer) {
         return info.size.width * BytesPerBlock(info.format);
@@ -1019,6 +1274,16 @@ void ConvertImage(std::span<const u8> input, const ImageInfo& info, std::span<u8
 
             copy.buffer_size = static_cast<size_t>(astc_size);
             output_offset += astc_size;
+        } else if (info.format == VideoCore::Surface::PixelFormat::B10G11R11_FLOAT) {
+            // Mali promotion: expand guest R11G11B10 (4 bytes/texel) into the RGBA16F host
+            // image (8 bytes/texel). Alpha is set to 1.0f, matching how the packed format
+            // reads back (no alpha channel).
+            ExpandR11G11B10ToRGBA16F(input_offset, output.subspan(output_offset), copy);
+            copy.buffer_size = static_cast<size_t>(copy.image_extent.width) *
+                               copy.image_extent.height *
+                               copy.image_extent.depth *
+                               copy.image_subresource.num_layers * 8;
+            output_offset += static_cast<u32>(copy.buffer_size);
         } else {
             DecompressBCn(input_offset, output.subspan(output_offset), copy, info.format);
             output_offset += copy.image_extent.width * copy.image_extent.height *

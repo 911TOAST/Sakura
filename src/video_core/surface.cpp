@@ -505,6 +505,16 @@ void SetBcnToAstcDeviceSupported(bool supported) {
     g_bcn_to_astc_device_supported.store(supported, std::memory_order_relaxed);
 }
 
+std::atomic<bool> g_b10g11r11_promoted{false};
+
+void SetB10G11R11Promoted(bool promoted) {
+    g_b10g11r11_promoted.store(promoted, std::memory_order_relaxed);
+}
+
+bool IsB10G11R11Promoted() {
+    return g_b10g11r11_promoted.load(std::memory_order_relaxed);
+}
+
 bool IsBcnToAstcActive(PixelFormat format) {
     return Settings::values.renderer_bcn_to_astc.GetValue() &&
            g_bcn_to_astc_device_supported.load(std::memory_order_relaxed) &&

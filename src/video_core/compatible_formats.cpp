@@ -279,6 +279,22 @@ bool IsViewCompatible(PixelFormat format_a, PixelFormat format_b, bool broken_vi
         // If format views are broken, only accept formats that are identical.
         return format_a == format_b;
     }
+    if (IsB10G11R11Promoted() &&
+        (format_a == PixelFormat::B10G11R11_FLOAT || format_b == PixelFormat::B10G11R11_FLOAT)) {
+        // A promoted B10G11R11 image is backed by RGBA16F (8 bpp). The 32-bit view class
+        // (R32_FLOAT, R16G16_FLOAT, A8B8G8R8_*, ...) must not alias it: remap the guest
+        // format onto its promoted twin and let the 64-bit class decide, so only 8 bpp
+        // views (R16G16B16A16_*, R32G32_*) stay compatible.
+        if (format_a == PixelFormat::B10G11R11_FLOAT) {
+            format_a = PixelFormat::R16G16B16A16_FLOAT;
+        }
+        if (format_b == PixelFormat::B10G11R11_FLOAT) {
+            format_b = PixelFormat::R16G16B16A16_FLOAT;
+        }
+        if (format_a == format_b) {
+            return true;
+        }
+    }
     static constexpr Table BGR_TABLE = MakeNativeBgrViewTable();
     static constexpr Table NO_BGR_TABLE = MakeNonNativeBgrViewTable();
     return IsSupported(native_bgr ? BGR_TABLE : NO_BGR_TABLE, format_a, format_b);

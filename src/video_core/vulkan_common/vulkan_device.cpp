@@ -26,6 +26,7 @@
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
+#include "video_core/surface.h"
 
 #ifdef __ANDROID__
 #include "../../android/app/src/main/jni/android_settings.h"
@@ -474,6 +475,12 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     // GetSuitability(). Gate on the properties Malikan actually uses instead: a Mali GPU with
     // the ARM proprietary driver and a swapchain-capable presentation path.
     malikan_mode = is_mali && !is_panvk && requested_malikan_mode;
+
+    // Promote Maxwell B10G11R11_FLOAT HDR/bloom render targets to RGBA16F on Mali: writing
+    // NaN/negative floats into the packed 11/11/10-bit format corrupts whole packed blocks
+    // (black models plus RGB pixel noise in NieR:Automata). The view/copy compatibility
+    // tables read this flag, so it must be set before any surface is created.
+    VideoCore::Surface::SetB10G11R11Promoted(is_mali);
 
     // The Malikan profile used to force the Maxwell bypass on here, but an experimental per-draw
     // skip that the user cannot turn off is unfalsifiable: when it mis-skips, every game renders

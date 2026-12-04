@@ -333,6 +333,19 @@ FormatInfo SurfaceFormat(const Device& device, FormatType format_type, bool with
     }
     bool const attachable = (tuple.usage & usage_attachable) != 0;
     bool const storage = (tuple.usage & usage_storage) != 0;
+    if (pixel_format == PixelFormat::B10G11R11_FLOAT && format_type == FormatType::Optimal &&
+        device.IsMali()) {
+        // Promote R11G11B10F HDR/bloom render targets (NieR:Automata 0100B8E016F76000) to
+        // RGBA16F on Mali: writing NaN or large negative floats into the packed 11/11/10-bit
+        // format corrupts whole packed blocks (black models + RGB pixel noise). RGBA16F is
+        // attachable and storage-capable, and every view of this pixel format resolves through
+        // SurfaceFormat too, so images, views and render passes all agree on the new format.
+        // The image takes the CPU conversion path (ImageFlagBits::Converted): guest memory
+        // stays 4 bytes/texel R11G11B10 while the host image is 8 bytes/texel RGBA16F; uploads
+        // expand and downloads pack via ConvertImage / PackPromotedR11G11B10Download.
+        tuple.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+        tuple.usage |= usage_attachable | usage_storage;
+    }
     VkFormatFeatureFlags usage{};
     switch (format_type) {
     case FormatType::Buffer:
