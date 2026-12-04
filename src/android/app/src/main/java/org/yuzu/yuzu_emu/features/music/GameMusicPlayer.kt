@@ -26,7 +26,13 @@ import org.yuzu.yuzu_emu.utils.Log
 object GameMusicPlayer {
     private const val PREF_MUSIC_FOLDER = "PlayMusicFolderUri"
 
-    data class Track(val uri: Uri, val title: String, val fromYoutube: Boolean = false)
+    data class Track(
+        val uri: Uri,
+        val title: String,
+        val fromYoutube: Boolean = false,
+        val artist: String? = null,
+        val artworkUrl: String? = null
+    )
 
     private var player: MediaPlayer? = null
     private val playlist = mutableListOf<Track>()
@@ -45,6 +51,22 @@ object GameMusicPlayer {
 
     var onStateChanged: (() -> Unit)? = null
 
+    private val listeners = mutableSetOf<() -> Unit>()
+
+    /** Registers a state listener. Prefer this over [onStateChanged] when more than one UI exists. */
+    fun addListener(listener: () -> Unit) {
+        listeners += listener
+    }
+
+    fun removeListener(listener: () -> Unit) {
+        listeners -= listener
+    }
+
+    private fun notifyChanged() {
+        onStateChanged?.invoke()
+        listeners.toList().forEach { it() }
+    }
+
     val isPlaying: Boolean
         get() = player?.isPlaying == true
 
@@ -56,6 +78,18 @@ object GameMusicPlayer {
 
     val currentTitle: String?
         get() = playlist.getOrNull(currentTrack)?.title
+
+    /** The current track's artist, when known (YouTube Music tracks carry one). */
+    val currentArtist: String?
+        get() = playlist.getOrNull(currentTrack)?.artist
+
+    /** Album-art URL of the current track, when it came from YouTube Music. */
+    val currentArtworkUrl: String?
+        get() = playlist.getOrNull(currentTrack)?.artworkUrl
+
+    /** True when the current track came from YouTube Music, false for a local file, null if idle. */
+    val currentFromYoutube: Boolean?
+        get() = playlist.getOrNull(currentTrack)?.fromYoutube
 
     val queue: List<Track>
         get() = playlist.toList()
@@ -91,14 +125,25 @@ object GameMusicPlayer {
         playlist.addAll(0, localTracks)
         currentTrack = 0
         Log.info("GameMusicPlayer: ${playlist.size} tracks")
-        onStateChanged?.invoke()
+        if (playlist.isEmpty()) {
+            release()
+        } else {
+            // Restart from the new folder's first track instead of leaving the old stream going.
+            startTrack(context, autoPlay = true)
+        }
     }
 
     /** Appends a resolved YouTube Music track to the queue and jumps to it. */
     suspend fun playYoutubeTrack(track: YoutubeMusicSource.Track, context: Context): Boolean {
         val streamUrl = YoutubeMusicSource.resolveAudioStream(track.watchUrl) ?: return false
         playlist.add(
-            Track(Uri.parse(streamUrl), "${track.title} — ${track.uploader}", fromYoutube = true)
+            Track(
+                uri = Uri.parse(streamUrl),
+                title = track.title,
+                fromYoutube = true,
+                artist = track.uploader,
+                artworkUrl = track.thumbnailUrl
+            )
         )
         // Play the freshly added track right away.
         currentTrack = playlist.size - 1
@@ -116,14 +161,14 @@ object GameMusicPlayer {
             pendingPlay = true
         } else {
             player?.start()
-            onStateChanged?.invoke()
+            notifyChanged()
         }
     }
 
     fun pause() {
         pendingPlay = false
         player?.takeIf { it.isPlaying }?.pause()
-        onStateChanged?.invoke()
+        notifyChanged()
     }
 
     fun toggle(context: Context) {
@@ -136,7 +181,7 @@ object GameMusicPlayer {
         val p = player ?: return
         if (p.duration > 0) {
             p.seekTo(positionMs.coerceIn(0, p.duration))
-            onStateChanged?.invoke()
+            notifyChanged()
         }
     }
 
@@ -148,12 +193,39 @@ object GameMusicPlayer {
         startTrack(context, autoPlay = wasPlaying)
     }
 
-    /** Jumps straight to a queue entry. */
+    /** Jumps straight to a queue entry. Tapping a track always starts it, like any player. */
     fun playAt(context: Context, index: Int) {
         if (index !in playlist.indices) return
-        val wasPlaying = isPlaying || (preparing && pendingPlay)
         currentTrack = index
-        startTrack(context, autoPlay = wasPlaying || playlist.size == 1 && !preparing)
+        startTrack(context, autoPlay = true)
+    }
+
+    /** Removes one entry. Removing the playing track continues with the next one. */
+    fun remove(context: Context, index: Int) {
+        if (index !in playlist.indices) return
+        val wasPlaying = isPlaying || (preparing && pendingPlay)
+        playlist.removeAt(index)
+        if (playlist.isEmpty()) {
+            currentTrack = 0
+            release()
+            return
+        }
+        when {
+            index < currentTrack -> currentTrack--
+            index == currentTrack -> {
+                if (currentTrack >= playlist.size) currentTrack = 0
+                startTrack(context, autoPlay = wasPlaying)
+                return
+            }
+        }
+        notifyChanged()
+    }
+
+    /** Empties the queue and stops playback. */
+    fun clearQueue() {
+        playlist.clear()
+        currentTrack = 0
+        release()
     }
 
     private fun startTrack(context: Context, autoPlay: Boolean = true) {
@@ -163,7 +235,7 @@ object GameMusicPlayer {
         player?.release()
         player = null
         if (track == null) {
-            onStateChanged?.invoke()
+            notifyChanged()
             return
         }
         try {
@@ -191,7 +263,7 @@ object GameMusicPlayer {
                 preparing = false
                 consecutiveErrors = 0
                 if (pendingPlay) prepared.start()
-                onStateChanged?.invoke()
+                notifyChanged()
             }
             p.setOnCompletionListener {
                 skip(context, forward = true)
@@ -213,7 +285,7 @@ object GameMusicPlayer {
             handleUnplayable(context)
             return
         }
-        onStateChanged?.invoke()
+        notifyChanged()
     }
 
     /** The current track cannot be played: move on, but stop after a full lap of failures. */
@@ -225,7 +297,7 @@ object GameMusicPlayer {
             pendingPlay = false
             player?.release()
             player = null
-            onStateChanged?.invoke()
+            notifyChanged()
             return
         }
         skip(context)
@@ -236,6 +308,6 @@ object GameMusicPlayer {
         player?.release()
         player = null
         preparing = false
-        onStateChanged?.invoke()
+        notifyChanged()
     }
 }

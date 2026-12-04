@@ -73,7 +73,8 @@ object YoutubeMusicSource {
         val title: String,
         val uploader: String,
         val watchUrl: String,
-        val durationSeconds: Long
+        val durationSeconds: Long,
+        val thumbnailUrl: String? = null
     )
 
     /** YouTube Music song search. Titles are "title — uploader" ready for a compact list. */
@@ -95,7 +96,10 @@ object YoutubeMusicSource {
                         title = it.name.orEmpty(),
                         uploader = it.uploaderName.orEmpty(),
                         watchUrl = it.url,
-                        durationSeconds = it.duration
+                        durationSeconds = it.duration,
+                        thumbnailUrl = it.thumbnails
+                            .maxByOrNull { image -> image.height }
+                            ?.url
                     )
                 }
         } catch (e: Exception) {
