@@ -9,6 +9,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentManager
 import androidx.navigation.Navigation
 import androidx.navigation.fragment.findNavController
@@ -137,16 +140,71 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
 
     private fun togglePrivate() {
         val nowPrivate = !PrivateGames.isPrivate(YuzuApplication.appContext, gamePath)
+        if (nowPrivate) {
+            confirmHideWithTutorial()
+        } else {
+            // Unhiding is already behind the shelf unlock, so no extra auth here.
+            setPrivateState(nowPrivate)
+        }
+    }
+
+    /** Small tutorial on what hiding does, then fingerprint/credential auth before hiding. */
+    private fun confirmHideWithTutorial() {
+        val context = requireContext()
+        val canAuth = BiometricManager.from(context).canAuthenticate(
+            BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        )
+        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(context, R.string.private_no_auth, Toast.LENGTH_LONG).show()
+            return
+        }
+        SakuraDialogs.builder(requireActivity())
+            .setTitle(R.string.private_tutorial_title)
+            .setMessage(R.string.private_tutorial_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.private_tutorial_continue) { _, _ ->
+                authenticateBeforeHide()
+            }
+            .show()
+    }
+
+    private fun authenticateBeforeHide() {
+        val context = requireContext()
+        val prompt = BiometricPrompt(
+            this,
+            ContextCompat.getMainExecutor(context),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(
+                    result: BiometricPrompt.AuthenticationResult
+                ) {
+                    if (_binding == null || !isAdded) return
+                    setPrivateState(private = true)
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(getString(R.string.private_lock_title))
+            .setSubtitle(getString(R.string.private_lock_subtitle))
+            .setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            .build()
+        prompt.authenticate(info)
+    }
+
+    private fun setPrivateState(private: Boolean) {
         // Hiding a game also pulls its launcher shortcut; private games never
         // advertise themselves outside the library.
-        PrivateGames.setPrivate(YuzuApplication.appContext, gamePath, nowPrivate)
-        if (nowPrivate) {
+        PrivateGames.setPrivate(YuzuApplication.appContext, gamePath, private)
+        if (private) {
             ShortcutManagerCompat.removeDynamicShortcuts(
                 YuzuApplication.appContext,
                 listOf(gamePath)
             )
         }
-        toast(if (nowPrivate) R.string.private_added else R.string.private_removed)
+        toast(if (private) R.string.private_added else R.string.private_removed)
         refreshPrivateRow()
         bumpLibrary()
         SuyuMotion.toggleFeedback(binding.gameContextIconPrivate)

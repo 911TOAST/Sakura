@@ -92,6 +92,8 @@
     <string name="overlay_position_center_bottom">Center Bottom</string>
     <string name="perf_overlay_background">Overlay Background</string>
     <string name="perf_overlay_background_description">Adds a background behind the overlay for easier reading</string>
+    <string name="perf_hud_description">Performance HUD: %1$d frames per second, %2$.1f milliseconds per frame, %3$d percent jank. Tap to expand or collapse the frame graph.</string>
+    <string name="perf_hud_fps">FPS</string>
 
     <!-- Device Overlay settings -->
     <string name="show_soc_overlay">Show Device Info Overlay</string>
@@ -244,6 +246,7 @@
 
     <string name="alphabetical">Alphabetical</string>
     <string name="view_list">List</string>
+    <string name="view_grid">Grid</string>
     <string name="library_view">Library view</string>
     <string name="view_grid_description">Full-size artwork cards, three per row.</string>
     <string name="view_grid_compact_description">Dense grid for very large libraries.</string>
@@ -644,6 +647,8 @@
     <string name="renderer_flush_governor_description">Learns each image\'s GPU-to-CPU readback pattern: when the game polls guest memory inside a range that was already read back at the current GPU modification tick, the poll is answered from memory at zero GPU cost, and single-plane images polled in small sections are read back by the affected rows instead of the whole surface. Every served byte is bit-exact; any GPU write expires what was learned. This can cut large readback bandwidth on devices where the CPU frequently polls GPU-written buffers. Turn it off if a game shows stale pixels or corrupted frames after heavy CPU readbacks.</string>
     <string name="renderer_static_frame_skip">Skip recompositing a static frame (developer)</string>
     <string name="renderer_static_frame_skip_description">When the guest recorded no draw since the last presented frame and the layer layout has not changed, keeps the frame that is already on screen instead of drawing it again. A static menu, pause screen or dialogue box then costs no GPU bandwidth at all: no render pass, no full-screen read and no swapchain write. The pixels are identical because the guest produced nothing new to show. Leave it off unless you are testing: an update that reaches guest memory without a draw, such as a decoder writing the displayed surface in place, is not detected and would hold the previous frame until the next real one.</string>
+    <string name="renderer_adaptive_frame_skip">Skip late frames (mild)</string>
+    <string name="renderer_adaptive_frame_skip_description">When the time between two composed frames stays above the frame-pacing budget, which is never taken below a 60 Hz frame, keeps the frame that is already on screen for one frame out of three instead of compositing another late one, so the present queue stops backing up behind the display. It never holds two frames in a row, only starts after half a second of sustained overload and turns itself off again once the frames fit the budget. The game keeps running at full speed; what changes is which frame the display shows, so a title that cannot keep up loses one frame in three instead of queueing late ones. Never active with frame generation, which has its own pacing, or on a frame that was explicitly requested as a screenshot. No effect on emulation accuracy.</string>
     <string name="renderer_core_pinning">Pin emulator threads to fast cores (experimental)</string>
     <string name="renderer_core_pinning_description">Pins the guest CPU threads for cores 0-2 and the thread that records every draw to the fastest cores the kernel reports, so a big.LITTLE scheduler cannot park them on a little core. The four fastest cores are used, and a single prime core is widened to the next capacity tier so two pinned threads never share one core. Guest core 3 is deliberately left unpinned because it mostly carries system work. Applied when a game starts and silently ignored when the kernel refuses the affinity mask. No effect on the rendered image.</string>
     <string name="renderer_asynchronous_gpu_emulation">GPU async emulation</string>
@@ -2235,6 +2240,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="private_unlock_title">Unlock private games</string>
     <string name="private_unlock_subtitle">Authenticate to show your private games</string>
     <string name="private_no_auth">Set a screen lock or biometrics to use private games</string>
+    <string name="private_tutorial_title">Hide this game?</string>
+    <string name="private_tutorial_message">This game moves to your private shelf: it disappears from the library, search and home-screen shortcuts. To see it again, long-press the game counter on the library screen and unlock with your fingerprint or screen lock. The shelf locks itself whenever the app goes to the background.</string>
+    <string name="private_tutorial_continue">Continue</string>
+    <string name="private_lock_title">Hide a game</string>
+    <string name="private_lock_subtitle">Confirm with your fingerprint or screen lock to hide this game</string>
 
     <string name="play_music_title">Play-time music</string>
     <string name="music_pick_folder">Pick music folder</string>
