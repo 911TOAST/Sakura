@@ -87,6 +87,13 @@ std::optional<OutAttr> OutputAttrPointer(EmitContext& ctx, IR::Attribute attr) {
         return OutputAccessChain(ctx, ctx.output_f32, ctx.clip_distances, clip_num);
     }
     case IR::Attribute::Layer:
+        // Gate on multiViewport support like ViewportIndex below: ARM Mali r44p1 (MaliBridge
+        // issue #72) fails pipeline creation with VK_ERROR_INITIALIZATION_FAILED when a
+        // geometry stage writes Layer/ViewportMask on a driver that reports maxViewports == 1.
+        if (!ctx.profile.support_multi_viewport) {
+            LOG_WARNING(Shader, "Ignoring layer store on non-supporting driver");
+            return std::nullopt;
+        }
         if (ctx.profile.support_viewport_index_layer_non_geometry ||
             ctx.stage == Shader::Stage::Geometry) {
             return OutAttr{ctx.layer, ctx.U32[1]};

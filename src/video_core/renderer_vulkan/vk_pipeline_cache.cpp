@@ -669,7 +669,12 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         }(),
         .shadow_compare_manual_flip = [&] {
             if (device.NeedsManualShadowCompare()) {
-                return true;
+                // On known-bad Mali drivers the manual compare is forced on; the user setting
+                // acts as a DIRECTION probe: default (false) keeps the forced flip, setting it
+                // to true inverts the compare direction. This is the last untested bit of the
+                // black-models investigation (docs/MaliR44Study.md, "Next steps" #1) and lets
+                // the direction be flipped on device without a rebuild.
+                return !Settings::values.shadow_compare_manual_flip.GetValue();
             }
             return Settings::values.shadow_compare_manual_flip.GetValue();
         }(),
@@ -718,8 +723,16 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
     };
     profile.relax_fp32_precision = Settings::values.renderer_relaxed_precision.GetValue();
     profile.collect_debug_info = Settings::values.renderer_debug.GetValue();
-    LOG_INFO(Render_Vulkan, "TEMP-DEBUG shadow_compare_bypass={} (profile built once)",
-             Settings::values.shadow_compare_bypass.GetValue());
+    // Log the EFFECTIVE profile values plus the raw driver version: NeedsManualShadowCompare()
+    // forces bypass/flip on known-bad Mali drivers while the settings stay off, so logging the
+    // user setting (as an earlier probe did) made on-device tests of the workaround
+    // uninterpretable. MediaTek's Android driver packaging has also been seen returning
+    // scheme-dependent driverVersion values, so record the raw word too.
+    LOG_INFO(Render_Vulkan,
+             "TEMP-DEBUG effective shadow_compare: bypass={} flip={} needs_manual={} "
+             "raw_driver_version=0x{:08X}",
+             profile.shadow_compare_bypass, profile.shadow_compare_manual_flip,
+             device.NeedsManualShadowCompare(), device.GetDriverVersion());
 
     const std::string_view model_name{device.GetModelName()};
     // The salt must change whenever the serialized reflection layout changes, otherwise a cache
@@ -1528,7 +1541,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         const size_t stage_index{index - 1};
         infos[stage_index] = &program.info;
 
-        const auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
+        auto runtime_info{MakeRuntimeInfo(programs, key, program, previous_stage, device)};
         if (elided_stage_stores.mask.any()) {
             // A passthrough geometry stage was elided before this stage: keep its forwarded
             // varyings declared as stored so fragment inputs are not elided by the emitter.
