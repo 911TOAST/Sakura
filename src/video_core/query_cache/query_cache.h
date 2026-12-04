@@ -260,6 +260,15 @@ void QueryCacheBase<Traits>::CounterReport(GPUVAddr addr, QueryType counter_type
     };
     u8* pointer = impl->device_memory.template GetPointer<u8>(cpu_addr);
     u8* pointer_timestamp = impl->device_memory.template GetPointer<u8>(cpu_addr + 8);
+    // GetPointer returns nullptr for unmapped device memory (stale/alias report addresses do
+    // happen on titles like NieR). The pointers are baked into the fence lambda below, so a
+    // null here would later fault the GPU thread inside memcpy (SIGSEGV at nullptr + 0xc8).
+    // Skip the report cleanly instead.
+    if (!pointer || (has_timestamp && !pointer_timestamp)) [[unlikely]] {
+        LOG_WARNING(HW_GPU, "Query report to unmapped address {:x}; skipping", cpu_addr);
+        streamer->Free(new_query_id);
+        return;
+    }
     bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate() && !Settings::IsGPUFenceBehaviorStrict()) && is_fence;
     std::function<void()> operation([this, is_synced, streamer, query_base = query, query_location,
                                      pointer, pointer_timestamp] {
