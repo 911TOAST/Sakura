@@ -332,6 +332,7 @@
     <string name="unpin_favorite_description">Remove this game from the favorites row. The game itself stays in the library.</string>
     <string name="favorite_added">Added to favorites</string>
     <string name="favorite_removed">Removed from favorites</string>
+    <string name="game_settings_title">Game settings</string>
     <string name="game_properties">Properties</string>
     <string name="game_properties_description">Per-game settings, add-ons, metadata and play time.</string>
     <string name="recompile_gpu">Recompile shaders</string>
@@ -2265,6 +2266,18 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
     <string name="music_next">Next track</string>
     <string name="music_play_pause">Play or pause</string>
     <string name="music_no_folder">Pick a folder or search</string>
+    <string name="music_tab_queue">Queue</string>
+    <string name="music_tab_search">Search</string>
+    <string name="music_now_playing">Now playing</string>
+    <string name="music_nothing_playing">Nothing playing</string>
+    <string name="music_clear_queue">Clear</string>
+    <string name="music_remove">Remove from queue</string>
+    <string name="music_folder">Folder</string>
+    <string name="music_track_count">%1$d tracks</string>
+    <string name="music_queue_empty">Your queue is empty</string>
+    <string name="music_queue_empty_body">Pick a folder of local tunes or search YouTube Music to get started.</string>
+    <string name="music_search_prompt">Search YouTube Music by song or artist, then tap a result to play it.</string>
+    <string name="music_stream_error_body">The stream could not be resolved. Try another track.</string>
     <string name="library_titles_hidden">Game titles hidden</string>
     <string name="library_titles_shown">Game titles shown</string>
     <string name="library_background">Library background</string>

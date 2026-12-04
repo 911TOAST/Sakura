@@ -11,6 +11,27 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentManager
 import androidx.navigation.Navigation
@@ -19,29 +40,24 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import org.yuzu.yuzu_emu.HomeNavigationDirections
 import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.YuzuApplication
-import org.yuzu.yuzu_emu.databinding.DialogGameContextBinding
 import org.yuzu.yuzu_emu.model.Game
 import org.yuzu.yuzu_emu.model.GamesViewModel
+import org.yuzu.yuzu_emu.ui.theme.SuyuM3Theme
 import org.yuzu.yuzu_emu.utils.DirectoryInitialization
 import org.yuzu.yuzu_emu.utils.FavStore
 import org.yuzu.yuzu_emu.utils.PrivateGames
 import org.yuzu.yuzu_emu.utils.SakuraDialogs
-import org.yuzu.yuzu_emu.utils.SuyuMotion
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.PreferenceManager
 import java.io.File
 
 /**
- * Material 3 bottom sheet replacement for the old game long-press PopupMenu: a titled header and
- * four labelled action rows with icon, title and explanation, staggered entrance micro-animation
- * and press-scale feedback. Self-contained: every action is derived from live stores at click
- * time, so the sheet survives rotation without stale flags.
+ * Material 3 game options bottom sheet, rendered in Compose. The fragment stays as the entry
+ * point (long-press on a library card) so navigation and lifecycle handling are unchanged; the
+ * visible content is built by [GameContextMenuContent] below.
  */
 class GameContextMenuFragment : BottomSheetDialogFragment() {
-    private var _binding: DialogGameContextBinding? = null
-    private val binding get() = _binding!!
-
     private val gamePath by lazy { requireArguments().getString(ARG_PATH) ?: "" }
     private val gameTitle by lazy { requireArguments().getString(ARG_TITLE) ?: "" }
 
@@ -52,59 +68,22 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View {
-        _binding = DialogGameContextBinding.inflate(inflater, container, false)
-        return binding.root
-    }
-
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        binding.gameContextTitle.text = gameTitle
-        binding.gameContextPath.text = gamePath
-
-        refreshFavoriteRow()
-        refreshPrivateRow()
-        binding.gameContextSubProperties.setText(R.string.game_properties_description)
-        binding.gameContextSubRecompile.setText(R.string.recompile_gpu_description)
-
-        val rows = listOf(
-            binding.gameContextActionProperties,
-            binding.gameContextActionFavorite,
-            binding.gameContextActionPrivate,
-            binding.gameContextActionRecompile
-        )
-        rows.forEach { SuyuMotion.installPressFeedback(it, haptic = true) }
-
-        // Micro-animation: rows spring in top-to-bottom, one beat apart.
-        rows.forEachIndexed { index, row ->
-            row.alpha = 0f
-            SuyuMotion.springUp(row, fromTranslationY = 36f, delayMs = 60L + index * 45L)
+        val compose = ComposeView(requireContext())
+        compose.setContent {
+            SuyuM3Theme {
+                GameContextMenuContent(
+                    gameTitle = gameTitle,
+                    gamePath = gamePath,
+                    isPinned = { FavStore.has(gamePath) },
+                    onPinToggled = { toggleFavorite() },
+                    isPrivate = { PrivateGames.isPrivate(YuzuApplication.appContext, gamePath) },
+                    onPrivateToggled = { togglePrivate() },
+                    onProperties = { openProperties() },
+                    onRecompile = { confirmRecompile() }
+                )
+            }
         }
-        SuyuMotion.pop(binding.gameContextTitle, fromScale = 0.94f)
-
-        binding.gameContextActionProperties.setOnClickListener { openProperties() }
-        binding.gameContextActionFavorite.setOnClickListener { toggleFavorite() }
-        binding.gameContextActionPrivate.setOnClickListener { togglePrivate() }
-        binding.gameContextActionRecompile.setOnClickListener { confirmRecompile() }
-    }
-
-    private fun refreshFavoriteRow() {
-        val fav = FavStore.has(gamePath)
-        binding.gameContextTextFavorite.setText(
-            if (fav) R.string.unpin_favorite else R.string.pin_favorite
-        )
-        binding.gameContextSubFavorite.setText(
-            if (fav) R.string.unpin_favorite_description else R.string.pin_favorite_description
-        )
-    }
-
-    private fun refreshPrivateRow() {
-        val isPrivate = PrivateGames.isPrivate(YuzuApplication.appContext, gamePath)
-        binding.gameContextTextPrivate.setText(
-            if (isPrivate) R.string.private_remove else R.string.private_add
-        )
-        binding.gameContextSubPrivate.setText(
-            if (isPrivate) R.string.private_remove_description else R.string.private_add_description
-        )
+        return compose
     }
 
     private fun resolveGame(): Game? {
@@ -123,22 +102,14 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
         Toast.makeText(YuzuApplication.appContext, res, Toast.LENGTH_SHORT).show()
     }
 
-    private fun openProperties() {
-        val target = resolveGame() ?: return dismiss()
-        val action = HomeNavigationDirections.actionGlobalPerGamePropertiesFragment(target)
-        dismiss()
-        runCatching { findNavController().navigate(action) }
-    }
-
-    private fun toggleFavorite() {
+    private fun toggleFavorite(): Boolean {
         val added = FavStore.toggle(gamePath)
         toast(if (added) R.string.favorite_added else R.string.favorite_removed)
-        refreshFavoriteRow()
         bumpLibrary()
-        SuyuMotion.toggleFeedback(binding.gameContextIconFavorite)
+        return added
     }
 
-    private fun togglePrivate() {
+    private fun togglePrivate(): Boolean {
         val nowPrivate = !PrivateGames.isPrivate(YuzuApplication.appContext, gamePath)
         if (nowPrivate) {
             confirmHideWithTutorial()
@@ -146,6 +117,7 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
             // Unhiding is already behind the shelf unlock, so no extra auth here.
             setPrivateState(nowPrivate)
         }
+        return nowPrivate
     }
 
     /** Small tutorial on what hiding does, then fingerprint/credential auth before hiding. */
@@ -178,7 +150,7 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
                 override fun onAuthenticationSucceeded(
                     result: BiometricPrompt.AuthenticationResult
                 ) {
-                    if (_binding == null || !isAdded) return
+                    if (!isAdded) return
                     setPrivateState(private = true)
                 }
             }
@@ -205,9 +177,14 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
             )
         }
         toast(if (private) R.string.private_added else R.string.private_removed)
-        refreshPrivateRow()
         bumpLibrary()
-        SuyuMotion.toggleFeedback(binding.gameContextIconPrivate)
+    }
+
+    private fun openProperties() {
+        val target = resolveGame() ?: return dismiss()
+        val action = HomeNavigationDirections.actionGlobalPerGamePropertiesFragment(target)
+        dismiss()
+        runCatching { findNavController().navigate(action) }
     }
 
     private fun confirmRecompile() {
@@ -261,11 +238,6 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
         }
     }
 
-    override fun onDestroyView() {
-        super.onDestroyView()
-        _binding = null
-    }
-
     companion object {
         private const val ARG_PATH = "path"
         private const val ARG_TITLE = "title"
@@ -278,6 +250,183 @@ class GameContextMenuFragment : BottomSheetDialogFragment() {
                 putString(ARG_TITLE, title)
             }
             dialog.show(fm, TAG)
+        }
+    }
+}
+
+/**
+ * The sheet body. Rows are still inline here; they become one reusable row composable in the
+ * next change.
+ */
+@Composable
+private fun GameContextMenuContent(
+    gameTitle: String,
+    gamePath: String,
+    isPinned: () -> Boolean,
+    onPinToggled: () -> Boolean,
+    isPrivate: () -> Boolean,
+    onPrivateToggled: () -> Boolean,
+    onProperties: () -> Unit,
+    onRecompile: () -> Unit
+) {
+    var pinned by remember { mutableStateOf(isPinned()) }
+    var hidden by remember { mutableStateOf(isPrivate()) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+            .padding(top = 8.dp, bottom = 24.dp)
+    ) {
+        // Headline for the whole sheet: these actions configure how THIS game launches.
+        Text(
+            text = stringResource(R.string.game_settings_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onProperties)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_settings),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 16.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.game_properties),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.game_properties_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = { pinned = onPinToggled() })
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_m3_favorite),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 16.dp)
+            ) {
+                Text(
+                    text = stringResource(
+                        if (pinned) R.string.unpin_favorite else R.string.pin_favorite
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(
+                        if (pinned) {
+                            R.string.unpin_favorite_description
+                        } else {
+                            R.string.pin_favorite_description
+                        }
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = { hidden = onPrivateToggled() })
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_m3_visibility_off),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 16.dp)
+            ) {
+                Text(
+                    text = stringResource(
+                        if (hidden) R.string.private_remove else R.string.private_add
+                    ),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(
+                        if (hidden) {
+                            R.string.private_remove_description
+                        } else {
+                            R.string.private_add_description
+                        }
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onRecompile)
+                .padding(vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_refresh),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(24.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 16.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.recompile_gpu),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.recompile_gpu_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
