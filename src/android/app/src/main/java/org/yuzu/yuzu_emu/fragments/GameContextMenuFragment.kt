@@ -4,6 +4,7 @@
 package org.yuzu.yuzu_emu.fragments
 
 import android.content.DialogInterface
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -35,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +53,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentManager
@@ -582,6 +585,59 @@ private fun GameActionRow(
         if (trailing != null) {
             Spacer(modifier = Modifier.width(8.dp))
             trailing()
+        }
+    }
+}
+
+@Preview(name = "Game settings - light", showBackground = true)
+@Composable
+private fun GameContextMenuContentLightPreview() {
+    GameContextMenuPreviewContent()
+}
+
+@Preview(
+    name = "Game settings - dark",
+    showBackground = true,
+    uiMode = Configuration.UI_MODE_NIGHT_YES
+)
+@Composable
+private fun GameContextMenuContentDarkPreview() {
+    GameContextMenuPreviewContent()
+}
+
+@Preview(name = "Game action row", showBackground = true)
+@Composable
+private fun GameActionRowPreview() {
+    SuyuM3Theme {
+        Surface {
+            Column(modifier = Modifier.padding(24.dp)) {
+                GameActionRow(
+                    iconRes = R.drawable.ic_m3_favorite_border,
+                    title = "Pin to favorites",
+                    supporting = "Show this game in the favorites row at the top of the library.",
+                    onClick = {}
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameContextMenuPreviewContent() {
+    SuyuM3Theme {
+        Surface {
+            GameContextMenuContent(
+                gameTitle = "The Legend of Zelda",
+                gameFileName = "game.nsp",
+                gamePath = "content://games/game.nsp",
+                isPinned = { true },
+                onPinToggled = { true },
+                isPrivate = { false },
+                onPrivateToggled = { false },
+                onPlay = {},
+                onProperties = {},
+                onRecompile = { true }
+            )
         }
     }
 }

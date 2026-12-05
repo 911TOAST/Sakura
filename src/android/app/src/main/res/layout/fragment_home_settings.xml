@@ -49,7 +49,7 @@
                         android:layout_height="48dp"
                         android:contentDescription="@string/back"
                         app:icon="@drawable/ic_m3_arrow_back"
-                        app:iconSize="22dp" />
+                        app:iconSize="@dimen/m3_icon_size" />
 
                     <com.google.android.material.textview.MaterialTextView
                         android:id="@+id/settings_eyebrow"

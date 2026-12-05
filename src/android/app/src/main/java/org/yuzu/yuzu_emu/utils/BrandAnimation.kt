@@ -25,14 +25,6 @@ import java.util.WeakHashMap
  */
 object BrandAnimation {
 
-    /** One running sweep. Kept so a second start, a detach or a cancel can restore the paint. */
-    private class Shimmer(
-        val animator: ValueAnimator,
-        val shader: Shader,
-        val originalColor: Int,
-        val detachListener: View.OnAttachStateChangeListener
-    )
-
     /**
      * TextView -> sweep. Weak keys: a recycled or destroyed view must not be kept alive by this
      * bookkeeping, and the state itself is dropped the moment the sweep stops.

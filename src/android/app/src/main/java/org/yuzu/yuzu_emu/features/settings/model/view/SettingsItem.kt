@@ -353,6 +353,23 @@ abstract class SettingsItem(
                 )
             )
             put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_ASTC_CPU_ASSIST,
+                    titleId = R.string.cpu_assist,
+                    descriptionId = R.string.cpu_assist_description
+                )
+            )
+            put(
+                SliderSetting(
+                    IntSetting.RENDERER_CPU_ASSIST_WORKERS,
+                    titleId = R.string.cpu_assist_workers,
+                    descriptionId = R.string.cpu_assist_workers_description,
+                    min = 1,
+                    max = 4,
+                    units = ""
+                )
+            )
+            put(
                 SingleChoiceSetting(
                     IntSetting.RENDERER_VRAM_USAGE_MODE,
                     titleId = R.string.vram_usage_mode,

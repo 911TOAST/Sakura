@@ -40,6 +40,9 @@ target_link_libraries(yuzu-android PRIVATE android camera2ndk EGL glad jnigraphi
 # library's malloc/new replace Bionic's for the whole shared object.
 if (TARGET mimalloc)
     target_link_libraries(yuzu-android PRIVATE mimalloc)
+    # Lets native.cpp tune the allocator for emulation (large OS pages, purge delay) through the
+    # mimalloc option API; the header is only available when the override is actually built.
+    target_compile_definitions(yuzu-android PRIVATE SAKURA_USE_MIMALLOC=1)
 endif()
 if (ARCHITECTURE_arm64)
     target_link_libraries(yuzu-android PRIVATE adrenotools)

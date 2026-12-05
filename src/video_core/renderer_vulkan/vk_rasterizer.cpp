@@ -567,7 +567,7 @@ void RasterizerVulkan::DrawTexture() {
 
     // A null/failed source view (e.g. the null image view) would hand VK_NULL_HANDLE into the
     // blit; skip the draw instead of crashing the GPU thread.
-    if (draw_texture_state.src_texture == VideoCommon::NULL_IMAGE_VIEW_ID ||
+    if (draw_texture_state.src_texture == VideoCommon::NULL_IMAGE_VIEW_ID.index ||
         texture.ImageHandle() == VK_NULL_HANDLE || texture.RenderTarget() == VK_NULL_HANDLE) {
         LOG_WARNING(Render_Vulkan, "DrawTexture: source view is null; skipping blit");
         return;

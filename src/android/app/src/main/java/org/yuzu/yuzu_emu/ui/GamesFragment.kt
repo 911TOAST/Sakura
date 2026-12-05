@@ -117,6 +117,7 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
         private const val SORT_DESCENDING = "alphabetical_desc"
         private const val SORT_MENU_ALPHABETICAL = 1
         private const val SORT_MENU_DESCENDING = 2
+        private const val SMALL_LIBRARY_THRESHOLD = 6
     }
 
     private val gamesViewModel: GamesViewModel by activityViewModels()
@@ -338,6 +339,11 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
 
         binding.addDirectory.setOnClickListener {
             SuyuMotion.pop(binding.addDirectory, fromScale = 0.88f)
+            chooseGamesDirectory()
+        }
+
+        binding.addGamesCta.setOnClickListener {
+            SuyuMotion.pop(binding.addGamesCta, fromScale = 0.9f)
             chooseGamesDirectory()
         }
 
@@ -701,6 +707,13 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
         super.onResume()
         navigatingToSettings = false
         if (_binding != null) {
+            // onPause() drops the unlock, so a shelf left checked before going to the background
+            // must be torn down here. Otherwise returning shows private games with no auth.
+            if (!PrivateGames.isUnlocked() &&
+                (currentFilter == R.id.filter_private || binding.filterPrivate.isVisible)
+            ) {
+                lockPrivateShelf()
+            }
             if (hasAnimatedEntrance) startBrandMotion()
             // A layout preset picked in Settings changes the list manager, not just colors.
             val layoutId = UiLayout.current(requireContext()).id
@@ -764,12 +777,10 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
     }
 
     private fun setAdapter(games: List<Game>) {
-        val currentSearchText = binding.searchText.text.toString()
-        if (currentSearchText.isNotEmpty() || currentFilter != View.NO_ID) {
-            filterAndSearch(games)
-        } else {
-            submitFilteredGames(games)
-        }
+        // `games` is the raw library, private titles included. Every list update must go through
+        // the filter, even for the "All" chip with an empty search: skipping it there is what
+        // let private games surface in the normal view (and again after any reload/return).
+        filterAndSearch(games)
     }
 
     /**
@@ -963,7 +974,9 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
             putBoolean(LibraryAppearance.PREF_HIDE_PLAYED, false)
         }
         PrivateGames.lock()
-        binding.filterChips.removeView(binding.filterPrivate)
+        // Hide the chip, don't detach it: a removed view can never be revealed by a later
+        // long-press unlock, which would strand the private shelf for this screen.
+        binding.filterPrivate.isVisible = false
         filterAndSearch()
     }
 
@@ -1060,11 +1073,16 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
 
         // Private games: on the private shelf only, invisible in every other view. The shelf
         // needs an active unlock; without one the filter falls back to the normal library.
-        val privateMode = currentFilter == R.id.filter_private
-        if (privateMode && !PrivateGames.isUnlocked()) {
+        // Settle a stale shelf before deriving the mode, so the list this call submits is
+        // always filtered — re-entering through check(filter_all) must not overwrite it with
+        // the raw, private-inclusive library.
+        if (currentFilter == R.id.filter_private && !PrivateGames.isUnlocked()) {
             currentFilter = View.NO_ID
+            binding.filterPrivate.isVisible = false
             binding.filterChips.check(R.id.filter_all)
-        } else if (privateMode) {
+        }
+        val privateMode = currentFilter == R.id.filter_private
+        if (privateMode) {
             working = working.filter { PrivateGames.isPrivate(requireContext(), it.path) }
         } else {
             working = working.filter { !PrivateGames.isPrivate(requireContext(), it.path) }
@@ -1165,7 +1183,19 @@ class GamesFragment : Fragment(), GameViewMenuFragment.Listener {
         updateLibraryCount()
 
         val libraryIsEmpty = gamesViewModel.games.value.isEmpty()
-        val shouldShowFab = BooleanSetting.ENABLE_FOLDER_BUTTON.getBoolean() && !libraryIsEmpty
+
+        // With only a few games there is empty room under the grid; offer "Add games" there
+        // instead of waiting for the user to find the FAB. Hidden while a search/filter narrows
+        // the list, because the empty space then belongs to the results.
+        val narrowed = binding.searchText.text.isNotBlank() || currentFilter != View.NO_ID
+        binding.addGamesCta.isVisible = !libraryIsEmpty &&
+            displayedGameCount in 1 until SMALL_LIBRARY_THRESHOLD &&
+            !isLoadingGames &&
+            !narrowed
+
+        // The middle CTA replaces the FAB for small libraries, so never show both at once.
+        val shouldShowFab = BooleanSetting.ENABLE_FOLDER_BUTTON.getBoolean() &&
+            !libraryIsEmpty && !binding.addGamesCta.isVisible
         if (shouldShowFab) {
             if (binding.addDirectory.isOrWillBeHidden) binding.addDirectory.show()
         } else {

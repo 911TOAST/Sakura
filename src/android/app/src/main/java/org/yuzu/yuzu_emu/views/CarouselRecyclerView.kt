@@ -15,6 +15,7 @@ import org.yuzu.yuzu_emu.R
 import org.yuzu.yuzu_emu.adapters.GameAdapter
 import androidx.core.view.doOnNextLayout
 import org.yuzu.yuzu_emu.YuzuApplication
+import org.yuzu.yuzu_emu.ui.MotionBlur
 import androidx.preference.PreferenceManager
 import androidx.core.view.WindowInsetsCompat
 /**

@@ -406,6 +406,20 @@
                 android:paddingBottom="24dp"
                 android:scrollbarStyle="outsideOverlay"
                 android:scrollbars="vertical" />
+
+            <!-- Small libraries leave empty room under the last row; offer the next step there. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/add_games_cta"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentBottom="true"
+                android:layout_centerHorizontal="true"
+                android:layout_marginBottom="16dp"
+                android:text="@string/add_games_cta"
+                android:visibility="gone"
+                app:icon="@drawable/ic_m3_create_new_folder"
+                app:iconPadding="10dp" />
         </RelativeLayout>
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 

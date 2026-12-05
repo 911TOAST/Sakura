@@ -91,8 +91,8 @@
         </androidx.appcompat.widget.LinearLayoutCompat>
 
         <ImageView
-            android:layout_width="20dp"
-            android:layout_height="20dp"
+            android:layout_width="@dimen/m3_icon_size"
+            android:layout_height="@dimen/m3_icon_size"
             android:layout_marginStart="@dimen/spacing_med"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_m3_chevron_right"

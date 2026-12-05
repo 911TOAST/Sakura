@@ -270,6 +270,24 @@ android {
                     cppFlags.add("-fno-semantic-interposition")
                     // Allow Clang to fuse FP multiply+add into single-cycle FMADD/FMLA.
                     cppFlags.add("-ffp-contract=fast")
+                    // ThinLTO only devirtualizes a call when it can prove nothing can
+                    // derive from the base after the fact. Every class in this library is
+                    // built with hidden visibility, so no vtable is externally visible and
+                    // the hierarchy is sealed; telling LTO that replaces indirect calls
+                    // through Core/System/Renderer/HLE interfaces with direct calls, and
+                    // drops the vtable-slot load each of them performed.
+                    cppFlags.add("-fwhole-program-vtables")
+                    // Calls into Bionic (malloc/free, pthreads, ioctl, dl*) go through a
+                    // PLT stub that the loader patches on first use and that stays an
+                    // indirect branch afterwards. Addressing the GOT slot directly removes
+                    // the stub and its extra branch from every one of those calls on the
+                    // emulation and GPU threads; calls inside this library were already
+                    // direct because their symbols are hidden.
+                    cppFlags.add("-fno-plt")
+                    // The C dependencies compiled under this project (mbedtls, libusb,
+                    // astc-encoder) call Bionic through the same PLT stubs; apply the
+                    // same GOT-indirect call form to them.
+                    cFlags.add("-fno-plt")
                     // Replace Bionic's scudo allocator with mimalloc for the whole native
                     // library: the emulator's hot paths (IR nodes, scheduler command lambdas,
                     // small_vector overflows, cache interval sets) allocate/free heavily across
@@ -409,6 +427,7 @@ dependencies {
     implementation("androidx.compose.runtime:runtime")
     implementation("androidx.activity:activity-compose:1.8.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
+    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("net.swiftzer.semver:semver:2.0.0")
     // Wallpaper tuning/search logic is plain Kotlin; these cover it without an emulator.
     testImplementation("junit:junit:4.13.2")

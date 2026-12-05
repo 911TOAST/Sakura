@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2023 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
 #include "common/adpf.h"
 #include "common/logging.h"
@@ -117,7 +118,9 @@ VkFilter GetPresentBlitFilter(const vk::PhysicalDevice& physical_device, VkForma
 // ADPF compares the measured frame duration against a target budget. Reporting a fixed 16.67 ms
 // while the user asked for a 30/90/120 FPS cap makes every correctly paced frame look like an
 // overrun, which drives the platform's clock/thermal governor the wrong way.
-[[nodiscard]] int64_t FramePacingTargetNs() {
+} // Anonymous namespace
+
+int64_t FramePacingTargetNs() {
     switch (Settings::values.frame_pacing_mode.GetValue()) {
     case Settings::FramePacingMode::Target_30:
         return 33'333'333;
@@ -131,8 +134,6 @@ VkFilter GetPresentBlitFilter(const vk::PhysicalDevice& physical_device, VkForma
         return 16'666'666;
     }
 }
-
-} // Anonymous namespace
 
 PresentManager::PresentManager(const vk::Instance& instance_,
                                Core::Frontend::EmuWindow& render_window_, const Device& device_,
@@ -482,7 +483,19 @@ void PresentManager::PresentDirect(Frame* frame) {
         int64_t dt = std::chrono::duration_cast<std::chrono::nanoseconds>(cur_t - prev_t).count();
         prev_t = cur_t;
         last_present_ns.store(dt, std::memory_order_relaxed);
-        Common::AdpfFrameTick(dt, FramePacingTargetNs());
+        // Under an explicit pacing target the budget is that target. Under Target_Auto the
+        // game sets its own rate, so a fixed 60 Hz budget makes every natively 30 FPS frame
+        // look like an overrun to the ADPF governor, which then boosts (and heats) the SoC
+        // for a frame cadence the game chose on purpose. Report the measured cadence as the
+        // target instead so ADPF judges the session the game is actually running.
+        int64_t target_ns = FramePacingTargetNs();
+        if (Settings::values.frame_pacing_mode.GetValue() ==
+            Settings::FramePacingMode::Target_Auto) {
+            adpf_auto_target_ns =
+                adpf_auto_target_ns == 0 ? dt : (adpf_auto_target_ns * 3 + dt) / 4;
+            target_ns = std::clamp<int64_t>(adpf_auto_target_ns, 16'666'666, 200'000'000);
+        }
+        Common::AdpfFrameTick(dt, target_ns);
     } catch (const vk::Exception& except) {
         // A lost surface is rebuilt by the render thread on its next frame: surface and swapchain
         // objects belong to that thread, and this frame has nothing left to retry with.

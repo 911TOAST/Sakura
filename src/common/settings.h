@@ -700,6 +700,22 @@ struct Values {
     SwitchableSetting<bool> renderer_static_frame_skip{linkage, false, "renderer_static_frame_skip",
                                                        Category::RendererDebug,
                                                        Specialization::Default, true, true};
+    // Mild adaptive frame skip. When the interval between two composite calls stays above the
+    // frame-pacing budget, the frame already on screen is kept for one frame out of three instead of
+    // compositing another late one, so the present queue stops backing up behind the display. It never
+    // holds two frames in a row, only arms after half a second of sustained overload, and disarms
+    // itself once the frames fit the budget again. The guest keeps running at full speed; only which
+    // frame the display shows changes. Never active with frame generation (which has its own pacing) or
+    // on a frame that was explicitly requested as a screenshot.
+    SwitchableSetting<bool> renderer_adaptive_frame_skip{linkage,
+#if defined(__ANDROID__)
+                                                        true,
+#else
+                                                        false,
+#endif
+                                                        "renderer_adaptive_frame_skip",
+                                                        Category::RendererAdvanced,
+                                                        Specialization::Default, true, true};
     // Composites only the largest display layer of a multi-layer frame and drops the rest. The
     // composition pass draws one full-screen quad per layer, so every additional layer costs a
     // full-target blend on Mali. The largest layer is the game surface; small overlay layers
@@ -781,6 +797,15 @@ struct Values {
                                                             AstcDecodeMode::Gpu,
                                                             "accelerate_astc",
                                                             Category::RendererAdvanced};
+
+    // CPU Assist: offload suitable GPU-side texture work (GPU ASTC decode compute passes)
+    // onto CPU worker threads so the small Mali GPU keeps more headroom. When enabled it
+    // overrides accelerate_astc = Gpu and decodes through the existing asynchronous CPU
+    // path instead. Defaults to OFF; the GPU path is untouched when disabled.
+    SwitchableSetting<bool> cpu_assist{linkage, false, "cpu_assist",
+                                       Category::RendererAdvanced};
+    SwitchableSetting<u32> cpu_assist_workers{linkage, 2, "cpu_assist_workers",
+                                              Category::RendererAdvanced};
 
     SwitchableSetting<FramePacingMode, true> frame_pacing_mode{linkage,
                                                                FramePacingMode::Target_Auto,

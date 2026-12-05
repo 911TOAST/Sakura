@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <variant>
@@ -95,6 +97,10 @@ private:
     /// composition pass can be skipped entirely. See renderer_static_frame_skip.
     bool CanSkipStaticFrame(std::span<const Tegra::FramebufferConfig> framebuffers) const;
 
+    /// True when this frame should keep the image already on screen instead of compositing a late
+    /// one. Mild adaptive frame skip; see renderer_adaptive_frame_skip.
+    bool ShouldSkipLateFrame();
+
     /// Records the guest output that the frame just presented corresponds to.
     void RememberCompositedFrame(std::span<const Tegra::FramebufferConfig> framebuffers);
 
@@ -161,6 +167,21 @@ private:
     u64 composited_draw_count{};
     u32 composited_resolution_setup{};
     bool has_composited_frame{false};
+
+    /// Steady-clock time the previous Composite started; the frame interval the skip policy reads.
+    std::chrono::steady_clock::time_point last_composite{};
+    /// Consecutive over-budget frame intervals; the policy arms at kFrameSkipArmFrames.
+    u32 over_budget_frames{};
+    /// Consecutive in-budget intervals after arming; the policy disarms at kFrameSkipDisarmFrames.
+    u32 in_budget_frames{};
+    /// True while a held frame is allowed at all.
+    bool skip_frame_armed{false};
+    /// Presented frames remaining before another may be held (0 = a hold is allowed now).
+    u32 skip_cooldown{};
+    /// Exponential moving average of composite intervals, only used when the frame pacing
+    /// target is Auto. With Auto there is no externally requested rate, so the skip policy
+    /// budgets against the game's own cadence instead of a fixed 60 Hz frame.
+    std::int64_t auto_interval_ema_ns{};
 };
 
 } // namespace Vulkan

@@ -108,6 +108,27 @@ void LogMappedVulkanDrivers() {
 }
 } // namespace
 
+#if defined(SAKURA_USE_MIMALLOC) && (defined(__clang__) || defined(__GNUC__))
+#include <mimalloc.h>
+namespace {
+// mimalloc is linked as the malloc/new override (externals/CMakeLists.txt), so its arenas carry every
+// allocation the emulator makes on all of its threads. Two option defaults are wrong for an emulator and
+// are changed before anything allocates:
+//  - allow_large_os_pages: mimalloc then asks for 2 MiB pages on its arenas and for its eager
+//    commits, which is the point of the option on Linux. Without it mimalloc also disables THP for the
+//    process (prim/unix/prim.c), so every heap access pays a 4 KiB TLB entry.
+//  - purge_delay: 10 ms means a segment freed and reallocated by the next frame is decommitted and
+//    faulted back in over and over. Holding the freed pages for a second keeps them resident across the
+//    frame-to-frame churn; mimalloc still purges what is left after that.
+// The option setters only write the option table, and are safe before mimalloc's own constructor: an
+// option that is already initialized is not overwritten from the environment afterwards.
+__attribute__((constructor(110))) void TuneMimallocForEmulation() {
+    mi_option_set(mi_option_allow_large_os_pages, 1);
+    mi_option_set(mi_option_purge_delay, 1000);
+}
+} // Anonymous namespace
+#endif
+
 extern "C" {
 #include <libavcodec/jni.h>
 }

@@ -22,6 +22,11 @@ class EmuWindow;
 
 namespace Vulkan {
 
+/// Pacing budget of the configured frame-pacing mode, in nanoseconds. Shared by the ADPF report on
+/// the present thread and the adaptive frame-skip policy on the render thread so both compare
+/// against the same target instead of one of them hardcoding 16.67 ms.
+[[nodiscard]] std::int64_t FramePacingTargetNs();
+
 class Device;
 class Scheduler;
 class Swapchain;
@@ -140,6 +145,9 @@ private:
     bool use_present_thread;
     std::size_t image_count{};
     std::atomic<std::int64_t> last_present_ns{0};
+    /// EMA of present intervals; the ADPF target under Target_Auto, where the game's own
+    /// cadence (not the 60 Hz default) is the budget the platform governor should judge.
+    std::int64_t adpf_auto_target_ns{0};
 };
 
 } // namespace Vulkan

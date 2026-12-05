@@ -95,6 +95,23 @@
             tools:visibility="visible" />
 
         <com.google.android.material.card.MaterialCardView
+            android:id="@+id/sort_button"
+            style="@style/Widget.Suyu.IconButton"
+            android:layout_marginEnd="8dp"
+            android:contentDescription="@string/sort_games"
+            android:tooltipText="@string/sort_games">
+
+            <ImageView
+                android:id="@+id/sort_icon"
+                android:layout_width="@dimen/m3_icon_size"
+                android:layout_height="@dimen/m3_icon_size"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_m3_sort_by_alpha"
+                app:tint="?attr/colorOnSurfaceVariant" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
             android:id="@+id/view_button"
             style="@style/Widget.Suyu.IconButton"
             android:contentDescription="@string/home_change_view">
@@ -367,6 +384,20 @@
                 android:paddingBottom="16dp"
                 android:scrollbarStyle="outsideOverlay"
                 android:scrollbars="vertical" />
+
+            <!-- Small libraries leave empty room under the last row; offer the next step there. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/add_games_cta"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_alignParentBottom="true"
+                android:layout_centerHorizontal="true"
+                android:layout_marginBottom="12dp"
+                android:text="@string/add_games_cta"
+                android:visibility="gone"
+                app:icon="@drawable/ic_m3_create_new_folder"
+                app:iconPadding="8dp" />
         </RelativeLayout>
     </org.yuzu.yuzu_emu.ui.MidScreenSwipeRefreshLayout>
 

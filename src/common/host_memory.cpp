@@ -561,7 +561,12 @@ public:
             return false;
         }
 #if defined(__linux__)
-        madvise(virtual_base, virtual_size, MADV_HUGEPAGE);
+        // The placeholder range above is not where guest RAM lives: Map() replaces each guest range
+        // with a MAP_FIXED slice of the backing object, and the kernel's THP policy is per VMA, so a
+        // hint placed here is discarded by the first guest mapping. Hint the backing object itself,
+        // which holds every guest page, and every slice in Map(). Harmless where shmem THP is not
+        // enabled: madvise then just returns an error that is ignored.
+        madvise(backing_base, backing_size, MADV_HUGEPAGE);
 #endif
         free_manager.SetAddressSpace(virtual_base, virtual_size);
         return true;
@@ -591,6 +596,11 @@ public:
         int flags = (fd >= 0 ? MAP_SHARED : MAP_PRIVATE) | MAP_FIXED;
         void* ret = mmap(virtual_base + virtual_offset, length, prot_flags, flags, fd, host_offset);
         ASSERT_MSG(ret != MAP_FAILED, "mmap: {} {}", strerror(errno), fd);
+#if defined(__linux__)
+        // Ask for 2 MiB pages on this guest range: fastmem/NCE walks these mappings with the host
+        // MMU, so 4 KiB pages put one TLB entry per 4 KiB of guest RAM instead of one per 2 MiB.
+        madvise(ret, length, MADV_HUGEPAGE);
+#endif
     }
 
     void Unmap(size_t virtual_offset, size_t length) {

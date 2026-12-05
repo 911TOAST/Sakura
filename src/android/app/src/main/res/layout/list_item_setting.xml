@@ -26,15 +26,15 @@
             android:layout_gravity="center_vertical"
             android:visibility="gone"
             app:cardBackgroundColor="?attr/colorPrimaryContainer"
-            app:cardCornerRadius="14dp"
+            app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
             app:strokeWidth="0dp"
             tools:visibility="visible">
 
             <ImageView
                 android:id="@+id/icon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
+                android:layout_width="@dimen/m3_icon_size"
+                android:layout_height="@dimen/m3_icon_size"
                 android:layout_gravity="center"
                 android:importantForAccessibility="no"
                 app:tint="?attr/colorOnPrimaryContainer"

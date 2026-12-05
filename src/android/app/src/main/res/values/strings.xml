@@ -240,6 +240,7 @@
     <string name="next">Continue</string>
     <string name="back">Back</string>
     <string name="add_games">Add Games</string>
+    <string name="add_games_cta">Add games</string>
     <string name="step_complete">Complete!</string>
 
     <!-- Home strings -->
@@ -630,6 +631,10 @@
     <string name="vram_usage_mode_description">Control how aggressively the emulator allocates and frees GPU memory.</string>
     <string name="accelerate_astc">ASTC Decoding Method</string>
     <string name="accelerate_astc_description">Pick how ASTC-compressed textures are decoded for rendering: CPU (slow, safe), GPU (fast, recommended), or CPU Async (no stutters, may cause issues)</string>
+    <string name="cpu_assist">CPU Assist</string>
+    <string name="cpu_assist_description">Move suitable texture-decode work from the GPU to CPU worker threads to free up GPU headroom on Mali. Overrides the GPU ASTC decode method for formats the GPU cannot sample natively. Off by default.</string>
+    <string name="cpu_assist_workers">CPU Assist Threads</string>
+    <string name="cpu_assist_workers_description">Number of worker threads used for CPU Assist decoding. Applies when a game loads. Default: 2.</string>
 
     <string name="sync_memory_operations">Sync Memory Operations</string>
     <string name="sync_memory_operations_description">Ensures data consistency between compute and memory operations. This option should fix issues in some games, but may also reduce performance in some cases. Unreal Engine 4 games often see the most significant changes thereof.</string>

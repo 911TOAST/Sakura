@@ -30,6 +30,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Rational
 import android.view.Gravity
@@ -49,6 +50,9 @@ import androidx.core.view.isVisible
 import org.yuzu.yuzu_emu.features.dashboard.PerfDashboardActivity
 import org.yuzu.yuzu_emu.features.dashboard.showAutoTuneSheet
 import org.yuzu.yuzu_emu.features.dashboard.showTweaksSheet
+import org.yuzu.yuzu_emu.features.music.GameMusicPlayer
+import org.yuzu.yuzu_emu.features.music.showMusicSheet
+import org.yuzu.yuzu_emu.overlay.PerfHudView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
@@ -137,6 +141,14 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
     private var lastOverlayBackground: Int? = null
     private var lastSocOverlayText: String? = null
     private var lastSocOverlayBackground: Int? = null
+
+    // Cached for the overlay tick: these are process-local services and a sticky-broadcast filter.
+    // The tick runs every 800 ms during gameplay, so re-resolving them is wasted binder/object work.
+    private var cachedActivityManager: ActivityManager? = null
+    private var cachedBatteryManager: BatteryManager? = null
+    private val memInfo = ActivityManager.MemoryInfo()
+    private val batteryChangedFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    private val statmBuffer = ByteArray(64)
 
     val handler = Handler(Looper.getMainLooper())
 
@@ -243,6 +255,17 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         amiiboLoadJob = null
                     }
                 }
+            }
+        }
+
+    private val musicFolderPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (!isAdded || uri == null) return@registerForActivityResult
+            val owner = viewLifecycleOwner
+            owner.lifecycleScope.launch {
+                val ctx = context ?: return@launch
+                GameMusicPlayer.setFolder(ctx, uri)
+                GameMusicPlayer.play(ctx)
             }
         }
 
@@ -1005,6 +1028,17 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     true
                 }
 
+                R.id.menu_music -> {
+                    binding.drawerLayout.closeDrawers()
+                    emulationActivity?.let { activity ->
+                        showMusicSheet(
+                            activity,
+                            onPickFolder = { musicFolderPicker.launch(null) }
+                        )
+                    }
+                    true
+                }
+
                 R.id.menu_settings -> {
                     val action = HomeNavigationDirections.actionGlobalSettingsActivity(
                         null,
@@ -1250,6 +1284,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 SuyuMotion.springIn(binding.loadingIndicator)
                 ViewUtils.hideView(binding.inputContainer)
                 ViewUtils.hideView(binding.showStatsOverlayText)
+                ViewUtils.hideView(binding.perfHud)
             } else if (deferGameSetupUntilStopCompletes) {
                 if (!isAdded) {
                     return@collect
@@ -1884,21 +1919,19 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             setTextColor(
                 MaterialColors.getColor(
                     this,
-                    com.google.android.material.R.attr.colorPrimary
+                    androidx.appcompat.R.attr.colorPrimary
                 )
             )
         }
         binding.showStatsOverlayText.setVisible(showPerfOverlay)
-        val showSpark = showPerfOverlay && BooleanSetting.SHOW_FRAMETIME.getBoolean()
-        binding.frametimeSparkline.setVisible(showSpark)
-        if (showSpark) {
-            binding.frametimeSparkline.setColor(
-                MaterialColors.getColor(
-                    binding.frametimeSparkline,
-                    com.google.android.material.R.attr.colorPrimary
-                )
-            )
+        // The HUD supersedes the standalone frametime sparkline: it carries the same trace plus
+        // the numbers that explain it, in one card.
+        binding.perfHud.setVisible(showPerfOverlay)
+        binding.perfHud.showPanel = BooleanSetting.PERF_OVERLAY_BACKGROUND.getBoolean()
+        binding.perfHud.onModeChanged = {
+            updateStatsPosition(IntSetting.PERF_OVERLAY_POSITION.getInt())
         }
+        updateStatsPosition(IntSetting.PERF_OVERLAY_POSITION.getInt())
         if (showPerfOverlay) {
             //val SYSTEM_FPS = 0
             val FPS = 1
@@ -1918,10 +1951,9 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     lifecycleScope.launch(Dispatchers.IO) {
                     val needsGlobal = NativeConfig.isPerGameConfigLoaded()
                     sb.setLength(0)
-                    var sparklineCount = 0
-
                     val perfStats = NativeLibrary.getPerfStats()
                     val actualFps = perfStats[FPS]
+                    val actualFrametimeMs = perfStats[FRAMETIME] * 1000.0
 
                     if (BooleanSetting.SHOW_FPS.getBoolean(needsGlobal)) {
                         sb.append("FPS: ")
@@ -1931,7 +1963,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                     if (BooleanSetting.SHOW_FRAMETIME.getBoolean(needsGlobal)) {
                         if (sb.isNotEmpty()) sb.append(" | ")
                         sb.append("FT: ")
-                        appendMs(sb, perfStats[FRAMETIME] * 1000.0)
+                        appendMs(sb, actualFrametimeMs)
                         sb.append("ms")
                         val up = NativeLibrary.getAsrStats()
                         when (up[0].toInt()) {
@@ -1957,49 +1989,62 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
                     if (BooleanSetting.SHOW_APP_RAM_USAGE.getBoolean(needsGlobal)) {
                         if (sb.isNotEmpty()) sb.append(" | ")
-                        // statm reports pages; convert to MiB like the system RAM row.
+                        // statm reports pages; convert to MiB like the system RAM row. Parse without
+                        // allocating a split array: the second field is the resident page count.
+                        val statmText = File("/proc/self/statm").readText()
+                        val firstSpace = statmText.indexOf(' ')
+                        val secondSpace = statmText.indexOf(' ', firstSpace + 1)
                         val appRamUsage =
-                            File("/proc/self/statm").readLines()[0].split(' ')[1].toLong() * 4096L / 1048576L
+                            statmText.substring(firstSpace + 1, secondSpace).toLong() * 4096L / 1048576L
                         sb.append(ctx.getString(R.string.process_ram, appRamUsage))
                     }
 
                     if (BooleanSetting.SHOW_SYSTEM_RAM_USAGE.getBoolean(needsGlobal)) {
                         if (sb.isNotEmpty()) sb.append(" | ")
-                        context?.let { ctx ->
-                            val activityManager =
+                        if (cachedActivityManager == null) {
+                            cachedActivityManager =
                                 ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                            val memInfo = ActivityManager.MemoryInfo()
-                            activityManager.getMemoryInfo(memInfo)
-                            val usedRamMB = (memInfo.totalMem - memInfo.availMem) / 1048576L
-                            sb.append("RAM: $usedRamMB MB")
                         }
+                        cachedActivityManager?.getMemoryInfo(memInfo)
+                        val usedRamMB = (memInfo.totalMem - memInfo.availMem) / 1048576L
+                        sb.append("RAM: $usedRamMB MB")
                     }
 
-                    if (BooleanSetting.SHOW_BAT_TEMPERATURE.getBoolean(needsGlobal)) {
+                    // Temperature and power both ride the sticky battery broadcast. Registering a
+                    // null receiver is a binder round trip into system_server, and this loop runs
+                    // for the whole session, so it is read at most once per tick and shared.
+                    val showBatteryTemp = BooleanSetting.SHOW_BAT_TEMPERATURE.getBoolean(needsGlobal)
+                    val showPowerInfo = BooleanSetting.SHOW_POWER_INFO.getBoolean(needsGlobal)
+                    val batteryIntent = if (showBatteryTemp || showPowerInfo) {
+                        runCatching { ctx.registerReceiver(null, batteryChangedFilter) }.getOrNull()
+                    } else {
+                        null
+                    }
+
+                    if (showBatteryTemp) {
                         if (sb.isNotEmpty()) sb.append(" | ")
 
-                        val batteryTemp = getBatteryTemperature()
+                        val batteryTemp = batteryTemperature(batteryIntent)
                         when (IntSetting.BAT_TEMPERATURE_UNIT.getInt(needsGlobal)) {
-                            0 -> sb.append(String.format(Locale.US, "%.1f°C", batteryTemp))
+                            0 -> sb.append(String.format(Locale.US, "%.1fÂ°C", batteryTemp))
                             1 -> sb.append(
                                 String.format(
                                     Locale.US,
-                                    "%.1f°F",
+                                    "%.1fÂ°F",
                                     celsiusToFahrenheit(batteryTemp)
                                 )
                             )
                         }
                     }
 
-                    if (BooleanSetting.SHOW_POWER_INFO.getBoolean(needsGlobal)) {
+                    if (showPowerInfo) {
                         if (sb.isNotEmpty()) sb.append(" | ")
 
-                        val battery: BatteryManager =
-                            ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-                        val batteryIntent = ctx.registerReceiver(
-                            null,
-                            IntentFilter(Intent.ACTION_BATTERY_CHANGED)
-                        )
+                        if (cachedBatteryManager == null) {
+                            cachedBatteryManager =
+                                ctx.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+                        }
+                        val battery: BatteryManager = cachedBatteryManager!!
 
                         val capacity = battery.getIntProperty(BATTERY_PROPERTY_CAPACITY)
                         val nowUAmps = battery.getIntProperty(BATTERY_PROPERTY_CURRENT_NOW)
@@ -2015,30 +2060,43 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         }
                     }
 
-                    val shadersBuilding = NativeLibrary.getShadersBuilding()
+                    // Avoid the JNI round trip when the shader line is disabled.
+                    val shadersBuilding = if (BooleanSetting.SHOW_SHADERS_BUILDING.getBoolean(needsGlobal)) {
+                        NativeLibrary.getShadersBuilding()
+                    } else {
+                        0
+                    }
 
-                    if (BooleanSetting.SHOW_SHADERS_BUILDING.getBoolean(needsGlobal) && shadersBuilding != 0) {
+                    if (shadersBuilding != 0) {
                         if (sb.isNotEmpty()) sb.append(" | ")
 
                         sb.append(ctx.getString(R.string.shaders_building, shadersBuilding))
                     }
 
+                    // The HUD graphs frames whether or not the text row shows the tail stat, so
+                    // both probes run once per tick and the text row reuses their results. Skip them
+                    // entirely when the overlay (and therefore the HUD) is hidden: that is the
+                    // common case and the native calls are not free.
+                    val perfOverlayVisible = BooleanSetting.SHOW_PERFORMANCE_OVERLAY.getBoolean(needsGlobal)
+                    val lowFrameMs = if (perfOverlayVisible) NativeLibrary.getFrametimeLow(240) else 0.0
+                    val historyCount = if (perfOverlayVisible) NativeLibrary.fillFrametimeHistory(ftBuf) else 0
                     if (BooleanSetting.SHOW_FRAMETIME.getBoolean(needsGlobal)) {
-                        val low = NativeLibrary.getFrametimeLow(240)
-                        if (low > 0.0) {
+                        if (lowFrameMs > 0.0) {
                             if (sb.isNotEmpty()) sb.append(" | ")
                             sb.append("1%: ")
-                            appendMs(sb, low)
+                            appendMs(sb, lowFrameMs)
                             sb.append("ms")
                         }
-                        val cnt = NativeLibrary.fillFrametimeHistory(ftBuf)
-                        sparklineCount = cnt
                     }
 
                     if (sb.isNotEmpty()) sb.append(" | ")
                     sb.append(cpuBackend)
 
-                    val built = NativeLibrary.getShadersBuilt()
+                    val built = if (BooleanSetting.SHOW_SHADERS_BUILDING.getBoolean(needsGlobal)) {
+                        NativeLibrary.getShadersBuilt()
+                    } else {
+                        0
+                    }
                     if (built > 0) {
                         if (sb.isNotEmpty()) sb.append(" | ")
                         sb.append("SPV: ")
@@ -2074,8 +2132,14 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                             binding.showStatsOverlayText.setBackgroundResource(background)
                             lastOverlayBackground = background
                         }
-                        if (sparklineCount > 0) {
-                            binding.frametimeSparkline.push(ftBuf, sparklineCount)
+                        if (perfOverlayVisible) {
+                            binding.perfHud.update(
+                                ftBuf,
+                                historyCount,
+                                actualFps,
+                                actualFrametimeMs,
+                                lowFrameMs
+                            )
                         }
                         if (text != lastOverlayText) {
                             binding.showStatsOverlayText.text = text
@@ -2097,6 +2161,19 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
 
     private fun updateStatsPosition(position: Int) {
         updateOverlayPosition(binding.showStatsOverlayText, position)
+        // The HUD owns the top-start corner. When the text row is pinned there too, push it below
+        // the card rather than letting the two overlays draw over each other.
+        binding.showStatsOverlayText.translationY =
+            if (position == 0 && binding.perfHud.isVisible) {
+                val hudDp = if (binding.perfHud.isExpanded) {
+                    PerfHudView.EXPANDED_HEIGHT_DP
+                } else {
+                    PerfHudView.COMPACT_HEIGHT_DP
+                }
+                (hudDp + 8) * resources.displayMetrics.density
+            } else {
+                0f
+            }
     }
 
     private fun updateSocPosition(position: Int) {
@@ -2136,17 +2213,11 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
     }
 
-    private fun getBatteryTemperature(): Float {
-        try {
-            val batteryIntent =
-                requireContext().registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            // Temperature in tenths of a degree Celsius
-            val temperature = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
-            // Convert to degrees Celsius
-            return temperature / 10.0f
-        } catch (e: Exception) {
-            return 0.0f
-        }
+    /** Battery temperature in degrees Celsius from an already-read sticky battery intent. */
+    private fun batteryTemperature(batteryIntent: Intent?): Float {
+        // The extra is in tenths of a degree Celsius.
+        val tenths = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
+        return tenths / 10.0f
     }
 
     private fun celsiusToFahrenheit(celsius: Float): Float {
@@ -2166,7 +2237,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             setTextColor(
                 MaterialColors.getColor(
                     this,
-                    com.google.android.material.R.attr.colorPrimary
+                    androidx.appcompat.R.attr.colorPrimary
                 )
             )
         }
@@ -2459,6 +2530,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             ViewUtils.showView(binding.loadingIndicator)
             ViewUtils.hideView(binding.inputContainer)
             ViewUtils.hideView(binding.showStatsOverlayText)
+            ViewUtils.hideView(binding.perfHud)
         }
         if (this::emulationState.isInitialized) {
             emulationState.stop()
@@ -2823,6 +2895,9 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         fun changeProgram(programIndex: Int) {
             emulationThread.join()
             emulationThread = Thread({
+                // Give the emulation thread urgent-display priority so the OS does not let
+                // background work starve the frame loop on thermally-limited devices.
+                Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
                 Log.debug("[EmulationFragment] Starting emulation thread.")
                 NativeLibrary.run(gamePath, programIndex, false)
             }, "NativeEmulation")
@@ -2890,6 +2965,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                 State.STOPPED -> {
                     NativeLibrary.surfaceChanged(currentSurface)
                     emulationThread = Thread({
+                        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_DISPLAY)
                         Log.debug("[EmulationFragment] Starting emulation thread.")
                         NativeLibrary.run(gamePath, programIndex, true)
                     }, "NativeEmulation")

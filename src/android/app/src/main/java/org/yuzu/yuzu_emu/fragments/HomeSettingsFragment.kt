@@ -19,6 +19,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.edit
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
@@ -489,14 +490,14 @@ class HomeSettingsFragment : Fragment() {
         val binding = DialogLibraryCustomizationBinding.inflate(layoutInflater)
 
         val corner = LibraryAppearance.cardCornerDp(requireContext())
-        binding.sliderCorner.value = corner.coerceIn(
+        binding.sliderCorner.value = corner.toFloat().coerceIn(
             binding.sliderCorner.valueFrom,
             binding.sliderCorner.valueTo
         )
         binding.textCornerLabel.text = if (corner == 0) {
             getString(R.string.library_card_corner_follow)
         } else {
-            "${getString(R.string.library_card_corner)} — ${corner}dp"
+            "${getString(R.string.library_card_corner)} â€” ${corner}dp"
         }
         binding.sliderCorner.addOnChangeListener { _, value, fromUser ->
             if (!fromUser) return@addOnChangeListener
@@ -504,7 +505,7 @@ class HomeSettingsFragment : Fragment() {
             binding.textCornerLabel.text = if (dp == 0) {
                 getString(R.string.library_card_corner_follow)
             } else {
-                "${getString(R.string.library_card_corner)} — ${dp}dp"
+                "${getString(R.string.library_card_corner)} â€” ${dp}dp"
             }
         }
 
@@ -561,7 +562,7 @@ class HomeSettingsFragment : Fragment() {
         binding.sliderCardSize.addOnChangeListener { _, value, fromUser ->
             if (fromUser) label(
                 binding.textCardSizeLabel,
-                getString(R.string.carousel_card_size) + " — %d%%",
+                getString(R.string.carousel_card_size) + " â€” %d%%",
                 value.toInt()
             )
         }
@@ -574,7 +575,7 @@ class HomeSettingsFragment : Fragment() {
         binding.sliderOverlap.addOnChangeListener { _, value, fromUser ->
             if (fromUser) label(
                 binding.textOverlapLabel,
-                getString(R.string.carousel_overlap) + " — %d%%",
+                getString(R.string.carousel_overlap) + " â€” %d%%",
                 value.toInt()
             )
         }
@@ -652,7 +653,7 @@ class HomeSettingsFragment : Fragment() {
         binding.sliderLogoSpeed.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
                 binding.textLogoSpeedLabel.text =
-                    getString(R.string.logo_animation_speed) + " — ${value.toInt()}%"
+                    getString(R.string.logo_animation_speed) + " â€” ${value.toInt()}%"
             }
         }
 
@@ -661,7 +662,7 @@ class HomeSettingsFragment : Fragment() {
         binding.sliderLogoIntensity.addOnChangeListener { _, value, fromUser ->
             if (fromUser) {
                 binding.textLogoIntensityLabel.text =
-                    getString(R.string.logo_animation_intensity) + " — ${value.toInt()}%"
+                    getString(R.string.logo_animation_intensity) + " â€” ${value.toInt()}%"
             }
         }
 

@@ -1,6 +1,221 @@
 # Sakura optimized build — performance reports
 
-Date: 2026-10-24 (CPU pass), updated 2026-11-25 (hot-path micro pass + flush governor), updated 2026-11-14 (memory budget pass), updated 2026-11-12 (Mali layout experiments + BCn→ASTC)
+Date: 2026-10-24 (CPU pass), updated 2026-12-03 (mild adaptive frame skip + guest RAM/heap large pages), updated 2026-12-03 (peak native codegen pass), updated 2026-12-03 (frame-health HUD + overlay poll pass), updated 2026-11-25 (hot-path micro pass + flush governor), updated 2026-11-14 (memory budget pass), updated 2026-11-12 (Mali layout experiments + BCn→ASTC)
+
+## 2026-12-03 pass 3 — mild adaptive frame skip + guest RAM / heap large pages
+
+Branch: `perf/audit-pass-2026-12`. Files:
+`src/video_core/renderer_vulkan/renderer_vulkan.{h,cpp}`,
+`src/video_core/renderer_vulkan/vk_present_manager.{h,cpp}`, `src/common/settings.h`,
+`src/common/host_memory.cpp`, the settings enum/view/strings in the Kotlin app, and
+`src/android/app/src/main/jni/{CMakeLists.txt,native.cpp}`.
+
+### What changed
+
+- **`renderer_adaptive_frame_skip` (new, on by default only on Android, in
+  RendererAdvanced).** This is the "frame skip" that previously only existed for
+  *static* frames (`renderer_static_frame_skip`, developer switch, off): the old
+  path keeps the displayed frame only while the guest records no draw at all. The
+  new path covers the opposite case, a title that keeps drawing but cannot
+  compose at the pace the frame-pacing setting asks for. Once the interval
+  between two `Composite` calls has stayed over 1.25x the pacing budget for 30
+    frames, one frame in three keeps the image already on screen instead of compositing another late one, so the present queue stops backing up behind
+  the display. The budget is floored at a 60 Hz frame, so a 120 FPS pacing cap
+  on a 60 Hz panel cannot make every on-time frame look late; only a sustained
+  drop below about 48 FPS arms it. It never holds two frames in a row (two presented frames between
+  holds), needs half a second of sustained overload to arm, turns itself off
+  after 90 in-budget frames, and is skipped entirely while frame generation is
+  on or a screenshot was requested. The guest keeps running at full speed; only
+  which frame the display shows changes. No emulation state is touched.
+- **`FramePacingTargetNs` moved from the anonymous namespace of
+  `vk_present_manager.cpp` to the `Vulkan` namespace, declared in
+  `vk_present_manager.h`.** The skip policy and the ADPF report now compare the
+  frame interval against the same pacing budget instead of the skip path
+  hardcoding 16.67 ms (which would skip at a 30 FPS cap the frame that is
+  actually on time, and never skip at a 120 FPS cap).
+- **Guest RAM large pages placed where the memory actually is.**
+  `host_memory.cpp` used to call `madvise(MADV_HUGEPAGE)` on the `PROT_NONE`
+  reservation, which `Map()` immediately replaces with a `MAP_FIXED` slice per
+  guest range; a VMA-level hint does not survive that, so the call had no
+  effect. The hint is now placed on the backing `memfd` mapping (which holds
+  every guest page) and on each guest slice after its `mmap` in `Map()`. Fastmem
+  and NCE run guest memory through the host MMU, so this is one TLB entry per
+  2 MiB of guest RAM instead of one per 4 KiB when the kernel's shmem THP policy
+  allows it. `madvise` failing (shmem THP disabled) is ignored, exactly like
+  before.
+- **mimalloc tuned for an emulator instead of a server.** The optimized flavor
+  already replaces scudo with mimalloc. `native.cpp` now sets two of its options
+  before anything allocates: `mi_option_allow_large_os_pages` (mimalloc then
+  asks for 2 MiB pages on its arenas and eager commits, and otherwise disables
+  THP for the whole process, per `prim/unix/prim.c`) and `mi_option_purge_delay`
+  from 10 ms to 1000 ms, so a segment freed and reallocated every frame is not
+  decommitted and faulted back in each time. Guarded by
+  `SAKURA_USE_MIMALLOC`, which the JNI CMake now defines only when the mimalloc
+  target exists, so the mainline flavor is unchanged.
+
+### Considered and skipped
+
+- **Skipping guest draws (the Dolphin/PPSSPP style frame skip)**: that is the
+  only variant that removes guest GPU time, but a frame whose render target is
+  sampled later (bloom, shadow cascades, any title that reads back its own color
+  buffer) would read stale pixels. The audit's own list keeps correctness of
+  guest rendering ahead of this, so the skip stops at composition.
+- **`MADV_COLLAPSE` at guest-map time**: synchronous, so collapsing 6-12 GiB at
+  load would stall boot; THP may still collapse the hinted ranges in the
+  background.
+- **16 KB ELF segments**: already the default of NDK r28; verified on this
+  machine by linking a throwaway shared object with the NDK
+  `aarch64-linux-android26` driver and reading its program headers
+  (`LOAD ... Align 0x4000`), so no flag was added. It is a load/alignment win,
+  not a per-frame one.
+- **MME ARM64 JIT, bindless descriptors, `AHardwareBuffer` guest RAM, and
+  `VK_GOOGLE_display_timing`**: still the scoped items from
+  `docs/MOBILE_PERF_AUDIT.md`. Each needs a device to validate against and a
+  wrong descriptor stride or a stale descriptor set is a GPU hang, not a visual
+  glitch.
+
+### Verification
+
+- No full local build (AGENTS.md Step 3 defers it to GitHub Actions) and no
+  device attached, so **no FPS, frametime, thermal or memory number is claimed**.
+  What is claimed is the mechanism: which call was ineffective, where the hint
+  or option now lands, and the exact limits the skip policy enforces.
+- What was checked locally: brace/parenthesis balance (with comments and
+  strings stripped) for every edited C++/header file, `strings.xml` parsed as
+  XML, and the Kotlin enum name, settings view entry and strings IDs counted to
+  match; the moved `FramePacingTargetNs` was read back at its new `Vulkan`
+  scope.
+- **Not compiled**: this tree has no `compile_commands.json` (it has never been
+  configured locally) and AGENTS.md defers compilation to GitHub Actions, so
+  none of the changed C++ has been through a compiler yet. The first real
+  check is a local configure/build or the `android-ci.yml` run, not this pass.
+
+## 2026-12-03 pass 2 — peak native codegen (whole-program devirtualization, PLT-free external calls)
+
+Branch: `perf/audit-pass-2026-12`. Files: `src/android/app/build.gradle.kts`,
+`src/CMakeLists.txt`. Both changes apply to the `optimized` flavor only; the
+mainline, legacy and debug flavors keep their previous flags.
+
+### What changed
+
+- **`-fwhole-program-vtables` + `-Wl,--lto-whole-program-visibility`**: the
+  optimized flavor already compiles with `-flto=thin`, `-O3`,
+  `-fvisibility=hidden -fvisibility-inlines-hidden` and
+  `-fno-semantic-interposition`, so every vtable in this library is sealed and
+  hidden, but each ThinLTO partition still assumed a vtable could be replaced
+  after the fact, which discards devirtualization. The compile-side option opts
+  into whole-program vtable analysis and the link-side option tells the linker's
+  LTO to act on it across partitions. Indirect calls through `Core::System`,
+  the `Renderer*` hierarchy, HLE service bases and the shader/recompiler
+  interfaces become direct calls, and the vtable-slot load before each of them
+  goes away. This is the same optimization family as the WPD-enabled releases
+  of LLVM/clang, not a behaviour change: it relies on the hierarchy being
+  closed, which `final`/hidden visibility already guarantee in this tree.
+- **`-fno-plt`** (compile side): calls into Bionic and libc++ that live outside
+  this library (`malloc`/`free`, pthreads, `ioctl`, `dl*`, `memcpy`, ...) were
+  emitted as a `bl symbol` through a PLT stub. `-fno-plt` emits
+  `ldr xN, [xN, :got_lo12:symbol]` + `blr xN` instead, so each such call loses
+  the stub's `adrp`/`ldr`/`br` sequence and an extra taken branch. Calls inside
+  this library were already direct because their symbols are hidden; the
+  difference is visible in the disassembly: `bl ext_call` becomes
+  `adrp x8, :got:ext_call; ldr x8, [x8, :got_lo12:ext_call]; blr x8`.
+  It is also applied to the C dependencies built here (mbedtls, libusb,
+  astc-encoder) through `cFlags`.
+- **`-Wl,-Bsymbolic-functions`** (link side): lld's default for `-shared` is
+  `--Bno-symbolic` ("Don't bind default visibility defined symbols locally",
+  `ld.lld --help`), so calls to exported definitions inside this library still
+  went through a preemptible GOT/PLT slot. Binding them at link time makes those
+  call sites direct and stops the loader from publishing them as preemptible;
+  this is the link-time half of the `-fno-semantic-interposition` the optimized
+  flavor already builds with.
+- **`-Wl,--exclude-libs,ALL`** (link side): the static dependencies
+  (`fmt`, Vulkan-Headers, VulkanMemoryAllocator, Vulkan-Utility-Libraries,
+  sirit, boost headers-only code, ...) were auto-exported into the dynamic
+  symbol table of `libyuzu-android.so`. Nothing outside the library uses those
+  symbols, so every one of them only added a dynamic-symbol lookup, an
+  exported vtable and a relocation for the loader to resolve at process start.
+
+### Considered and skipped
+
+These are the levers that would go past what codegen can do blind, and why they
+are not in this pass:
+
+- **`-flto=full` instead of ThinLTO**: the maximal link-time inlining, but the
+  whole-program link of ~28 MB of text in one LLVM module needs well over the
+  16 GiB a GitHub Actions runner has, and a single OOM kills the only build path
+  this repo uses. No measurement backs the extra gain over ThinLTO with
+  `-Wl,--lto-O3` + WPD, so this is skipped rather than risking CI.
+- **`-ffast-math` / `-Ofast` / `-fassociative-math` / `-fno-signed-zeros`**: the
+  largest single compile-flag win available, and exactly what an emulator must not
+  do: it reassociates and flushes the floating-point arithmetic the JIT and the
+  shader compiler are supposed to reproduce bit-exactly.
+- **PGO (`YUZU_PGO_USE`) and BOLT**: both need a representative device profile
+  of this build (the two-phase PGO workflow is documented in the root
+  `CMakeLists.txt`); without one they would only guess at the hot branch
+  layout. The infrastructure stays in place for a profile measured on hardware.
+- **`--icf=all`, machine-function merging, higher inline/unroll thresholds**: all
+  trade code size or function-address identity for speed with no profile to
+  predict the instruction-cache outcome on a 2 GHz big core; `--icf=safe` stays
+  the default.
+- **`-fno-unwind-tables`, `-fno-stack-protector` (already off in the optimized
+  flavor), `-z,noseparate-code`**: crash reports, or a few kilobytes of file
+  size, not measurable frame time.
+
+### Verification
+
+- NDK 28.2 clang++ compiles a representative TU (virtual call + external call)
+  with the exact optimized-flavor flag list including the two new compile flags;
+  `-fno-plt` codegen was inspected in the emitted assembly.
+- `ld.lld` 28.2 `--help` confirms `--lto-whole-program-visibility` and
+  `--Bsymbolic-functions` exist and that `--Bno-symbolic` is the shared-object
+  default, and a throwaway arm64 shared library built through the Android
+  toolchain with the exact new link-option set configures, compiles and links
+  cleanly (Ninja, cmake 3.31.6, `libt.so` produced).
+- The edited `src/CMakeLists.txt` block from the repository was re-run as a
+  standalone project against the Android toolchain and built successfully.
+- **Not verified**: no full local build (AGENTS.md Step 3 defers it to GitHub
+  Actions), no device attached, and therefore **no FPS, frametime, thermal or
+  memory number is claimed**. The effect of this pass is the work removed from
+  the generated instruction stream (indirect call sites, PLT stubs, exported
+  dynamic symbols), not a benchmark result.
+
+## 2026-12-03 pass — in-game frame-health HUD, cheaper overlay poll
+
+Branch: `perf/audit-pass-2026-12`. Files:
+`src/android/app/src/main/java/org/yuzu/yuzu_emu/overlay/PerfHudView.kt` (new),
+`src/android/app/src/main/java/org/yuzu/yuzu_emu/fragments/EmulationFragment.kt`,
+`src/android/app/src/main/res/layout/fragment_emulation.xml`,
+`src/android/app/src/main/res/values/strings.xml`; `overlay/SparklineView.kt` deleted.
+
+### What changed
+
+- **`PerfHudView`** replaces the text row plus bare sparkline as the frame-health surface: FPS,
+  frame time, 1% low, jank share, and a frame-time trace with a budget guide that follows the
+  cadence the game is actually running at (16.667 ms above 24 ms mean, 33.333 ms below it) and a
+  tick for every frame that landed well past the session average. Tap toggles compact mode. The
+  draw path is allocation-free (rewound `Path`s, no per-draw objects), the panel is measured rather
+  than animated so no poll triggers a relayout, and the only per-frame work — the eased headline
+  number — drives itself with `postInvalidateOnAnimation` and stops at convergence.
+- Jank is defined here as the share of frames in the sampled window slower than 1.35x the window
+  mean. It is a session-relative stutter indicator, not a fixed-frame-budget counter, so a 30 FPS
+  title is not reported as permanently janky.
+- **Overlay poll**: the updater ran two sticky `ACTION_BATTERY_CHANGED` reads per tick (one in the
+  temperature helper, one in the power row), each a binder round trip into system_server, for the
+  whole session. Exactly one read is taken per tick now, and only when either battery toggle is
+  on. The frame-time tail (`getFrametimeLow`) and history (`fillFrametimeHistory`) probes likewise
+  run once and feed both the text row and the HUD, instead of the history probe being conditional
+  on the frame-time toggle.
+- The text row stays for the stats the HUD does not carry (RAM, power, backend, shader counters)
+  and is shifted below the card in the default top-start placement so the two cannot overlap.
+
+### Verification
+
+Static only. There is no JDK on this machine and no device attached, so nothing here was compiled,
+installed or measured. The two edited XML files parse, both edited Kotlin files are brace-balanced
+and every referenced resource (`perf_hud`, `perf_hud_description`, `perf_hud_fps`) exists. No FPS,
+frametime, RSS or thermal number is claimed for this pass; the on-device check is the existing
+`show_performance_overlay` toggle with the game running, comparing the jank share against the
+frames the HUD marks.
 
 ## 2026-11-25 pass — texture flush governor (learning-based download reduction)
 

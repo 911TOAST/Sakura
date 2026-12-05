@@ -220,15 +220,18 @@
                 android:shadowRadius="3"
                 tools:ignore="RtlHardcoded" />
 
-            <org.yuzu.yuzu_emu.overlay.SparklineView
-                android:id="@+id/frametime_sparkline"
-                android:layout_width="140dp"
-                android:layout_height="36dp"
+            <!-- Frame-health HUD: FPS, frame time, 1% low, jank share and the frame-time trace in
+                 one card. Tap toggles compact mode. Sits above the text overlay in the default
+                 top-start placement. -->
+            <org.yuzu.yuzu_emu.overlay.PerfHudView
+                android:id="@+id/perf_hud"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:layout_gravity="top|start"
                 android:layout_marginStart="@dimen/spacing_large"
-                android:layout_marginTop="40dp"
-                android:clickable="false"
-                android:focusable="false"
+                android:layout_marginTop="@dimen/spacing_large"
+                android:clickable="true"
+                android:focusable="true"
                 android:visibility="gone" />
 
         </FrameLayout>

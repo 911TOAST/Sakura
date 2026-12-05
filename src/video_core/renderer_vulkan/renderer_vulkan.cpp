@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -57,6 +58,27 @@ constexpr VkExtent3D CaptureImageExtent{
 };
 
 constexpr VkFormat CaptureFormat = VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+
+// Mild adaptive frame-skip policy (renderer_adaptive_frame_skip). A title that cannot compose at the
+// pace the frame-pacing setting asks for keeps falling further behind the display, so the host window
+// swaps late frames it can never show on time. Once the interval between two Composite calls has
+// stayed over budget for kFrameSkipArmFrames frames, one frame in three is held instead of composited:
+// the frame already on screen stays there and the present queue drains. The policy is deliberately
+// gentle: it never holds two frames in a row (kFrameSkipCooldown presented frames in between), it needs
+// a sustained overload before it does anything, and it turns itself off after kFrameSkipDisarmFrames
+// in-budget frames. The guest itself keeps running at full speed; only which frame the display shows
+// changes.
+constexpr u32 kFrameSkipArmFrames = 30;
+constexpr u32 kFrameSkipDisarmFrames = 90;
+constexpr u32 kFrameSkipCooldown = 2;
+// The frame-pacing target can be faster than the panel (a 120 FPS cap on a 60 Hz display). Using it
+// directly as the budget would make every on-time 16.7 ms frame look late and the policy would hold
+// one frame in three forever, so the budget is never taken below a 60 Hz frame: only a sustained drop
+// below about 48 FPS can arm it.
+constexpr int64_t kFrameSkipMinBudgetNs = 16'666'666;
+// An interval counts as late past 1.25x the pacing budget (5/4), not on the first small overrun.
+constexpr int64_t kFrameSkipOverrunNumerator = 5;
+constexpr int64_t kFrameSkipOverrunDenominator = 4;
 
 // Guest-side render extent of the first framebuffer layer; the LSFG pacer uses it to derive an
 // automatic optical-flow resolution from the render-to-present ratio.
@@ -255,6 +277,14 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
     // the last presented frame and the layer layout is unchanged, nothing about the displayed
     // image can differ, so the pass is skipped and the presentation engine keeps the frame it
     // already has. That removes a full-screen read plus write for the frame at zero quality cost.
+    // Mild adaptive frame skip: drop a late frame instead of queueing it behind the display. Runs
+    // after RenderScreenshot above, so an explicitly requested capture is never held back.
+    if (ShouldSkipLateFrame()) {
+        gpu.RendererFrameEndNotify();
+        rasterizer.TickFrame();
+        return;
+    }
+
     if (CanSkipStaticFrame(framebuffers)) {
         gpu.RendererFrameEndNotify();
         rasterizer.TickFrame();
@@ -290,6 +320,87 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
 
     gpu.RendererFrameEndNotify();
     rasterizer.TickFrame();
+}
+
+bool RendererVulkan::ShouldSkipLateFrame() {
+    const auto now = std::chrono::steady_clock::now();
+    const auto previous = last_composite;
+    last_composite = now;
+
+    // Frame generation owns its own pacing (it inserts frames between real ones), and a capture or the
+    // window being hidden must not lose the frame it asked for.
+    if (!Settings::values.renderer_adaptive_frame_skip.GetValue() || is_headless ||
+        Settings::values.frame_gen.GetValue() || renderer_settings.screenshot_requested ||
+        !has_composited_frame || previous.time_since_epoch().count() == 0) {
+        return false;
+    }
+
+    const int64_t interval_ns =
+        std::chrono::duration_cast<std::chrono::nanoseconds>(now - previous).count();
+
+    // With an explicit pacing target the budget is that target: the policy exists to catch
+    // titles that cannot keep up with the requested rate. With Target_Auto there is no
+    // requested rate, so a fixed 60 Hz budget wrongly classifies every natively 30 FPS
+    // (or 20 FPS) game as over budget, arms the policy after 30 frames and holds one frame
+    // in three forever. Under Auto the budget is the game's own measured cadence instead:
+    // a stable 30 FPS title budgets against ~33.3 ms and is never held, while a real
+    // sustained slowdown still lifts the EMA and lets the policy engage.
+    int64_t budget_ns;
+    if (Settings::values.frame_pacing_mode.GetValue() == Settings::FramePacingMode::Target_Auto) {
+        // Update only on frames that will be shown: a held frame doubles the next measured
+        // interval and would otherwise feed the skip back into the budget.
+        if (!skip_frame_armed || skip_cooldown == 0) {
+            auto_interval_ema_ns =
+                auto_interval_ema_ns == 0 ? interval_ns
+                                          : (auto_interval_ema_ns * 15 + interval_ns) / 16;
+        }
+        budget_ns = std::clamp<int64_t>(auto_interval_ema_ns, kFrameSkipMinBudgetNs,
+                                        200'000'000);
+    } else {
+        budget_ns = (std::max)(FramePacingTargetNs(), kFrameSkipMinBudgetNs);
+    }
+    const bool over_budget =
+        interval_ns * kFrameSkipOverrunDenominator > budget_ns * kFrameSkipOverrunNumerator;
+
+    if (skip_cooldown != 0) {
+        --skip_cooldown;
+    }
+
+    if (!over_budget) {
+        over_budget_frames = 0;
+        if (skip_frame_armed && ++in_budget_frames >= kFrameSkipDisarmFrames) {
+            skip_frame_armed = false;
+            in_budget_frames = 0;
+            LOG_INFO(Render_Vulkan,
+                     "[FrameSkip] frames fit the {} ns budget again; holding disabled", budget_ns);
+        }
+        return false;
+    }
+
+    in_budget_frames = 0;
+    if (!skip_frame_armed) {
+        if (++over_budget_frames < kFrameSkipArmFrames) {
+            return false;
+        }
+        skip_frame_armed = true;
+        LOG_INFO(Render_Vulkan,
+                 "[FrameSkip] {} frames over the {} ns budget; holding at most one frame in three",
+                 over_budget_frames, budget_ns);
+    }
+
+    if (skip_cooldown != 0) {
+        return false;
+    }
+
+    skip_cooldown = kFrameSkipCooldown;
+    static u64 held_frames = 0;
+    if ((held_frames++ % 300) == 0) {
+        LOG_INFO(Render_Vulkan,
+                 "[FrameSkip] holding the displayed frame instead of compositing one that took "
+                 "{} ns (budget {} ns)",
+                 interval_ns, budget_ns);
+    }
+    return true;
 }
 
 bool RendererVulkan::CanSkipStaticFrame(

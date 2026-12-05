@@ -23,10 +23,12 @@ RendererMalikan::RendererMalikan(Core::Frontend::EmuWindow& emu_window,
         LOG_INFO(Render_Vulkan,
                  "[Malikan] Turbo profile engaged: {} driver {} (native ASTC: {}, ASTC decode "
                  "mode: {}, AFRC: {}, mailbox present, async GPU/present, EDS2 + dynamic "
-                 "vertex input).",
+                 "vertex input, CPU assist: {} with {} workers).",
                  GetDevice().GetModelName(), GetDevice().GetDriverVersion(),
                  GetDevice().IsOptimalAstcSupported(),
-                 GetDevice().IsAstcDecodeModeSupported(), GetDevice().HasImageCompressionControl());
+                 GetDevice().IsAstcDecodeModeSupported(), GetDevice().HasImageCompressionControl(),
+                 Settings::values.cpu_assist.GetValue(),
+                 Settings::values.cpu_assist_workers.GetValue());
     } else if (GetDevice().IsPanVk()) {
         LOG_INFO(Render_Vulkan,
                  "[Malikan] PanVK detected on {}; vendor Mali performance shortcuts are disabled.",

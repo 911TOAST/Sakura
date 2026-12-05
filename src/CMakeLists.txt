@@ -42,6 +42,23 @@ if (SAKURA_OPTIMIZED)
         # of the hot JIT/renderer path in the instruction cache.
         add_compile_options(-ffunction-sections -fdata-sections)
         add_link_options(-Wl,--gc-sections -Wl,--icf=safe -Wl,-O2 -Wl,--lto-O3)
+        # `-fwhole-program-vtables` (Android CMake flags) only takes effect when the
+        # link tells ThinLTO that it may act on the sealed vtables it cannot see across
+        # partitions; without this option every partition still assumes a vtable can be
+        # replaced and the devirtualization is discarded at link time.
+        add_link_options(-Wl,--lto-whole-program-visibility)
+        # Everything this library defines is resolved inside the library: internals are
+        # hidden and the optimized flavor compiles with -fno-semantic-interposition.
+        # Binding own definitions at link time turns calls to the exported JNI surface
+        # and to anything the hidden-visibility rule missed into direct calls instead
+        # of GOT/PLT lookups, and stops the loader from publishing them as
+        # preemptible symbols.
+        add_link_options(-Wl,-Bsymbolic-functions)
+        # The static dependencies of this library (fmt, Vulkan-Headers,
+        # VulkanMemoryAllocator, ...) are linked for this library's own use only.
+        # Auto-exporting their symbols only adds dynamic symbol lookups and
+        # relocations for the loader to process at every process start.
+        add_link_options(-Wl,--exclude-libs,ALL)
     endif()
 endif()
 

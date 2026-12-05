@@ -36,8 +36,8 @@
 
             <ImageView
                 android:id="@+id/driver_icon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
+                android:layout_width="@dimen/m3_icon_size"
+                android:layout_height="@dimen/m3_icon_size"
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 android:importantForAccessibility="no"
