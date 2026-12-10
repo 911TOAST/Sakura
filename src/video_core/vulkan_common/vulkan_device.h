@@ -331,14 +331,14 @@ public:
         return properties.properties.deviceID;
     }
 
-    /// Returns the pipeline cache UUID reported by VkPhysicalDeviceIDProperties. The Vulkan
+    /// Returns the pipeline cache UUID reported by VkPhysicalDeviceProperties. The Vulkan
     /// specification only permits reusing pipeline cache data on the device/driver that produced
     /// it; this UUID (combined with the driver identity) is how that compatibility is checked
     /// before a persisted driver pipeline cache blob is loaded or merged.
     std::array<u8, VK_UUID_SIZE> GetPipelineCacheUUID() const {
         std::array<u8, VK_UUID_SIZE> uuid{};
         for (size_t i = 0; i < VK_UUID_SIZE; ++i) {
-            uuid[i] = properties.physical_id.pipelineCacheUUID[i];
+            uuid[i] = properties.properties.pipelineCacheUUID[i];
         }
         return uuid;
     }
