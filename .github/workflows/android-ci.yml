@@ -99,13 +99,19 @@ jobs:
 
       # The 'default' signing config expects $projectDir/debug.keystore with the
       # public debug credentials hardcoded in build.gradle.kts (android /
-      # androiddebugkey). Keystores are never committed, so generate a throwaway
-      # one per run; CI artifacts are therefore not update-compatible with
-      # each other, which is fine for test builds.
+      # androiddebugkey). Keystores are never committed to git; a stable debug
+      # keystore is kept in the ANDROID_DEBUG_KEYSTORE_B64 repo secret so CI
+      # builds stay update-compatible with each other. Without the secret,
+      # fall back to a throwaway per-run keystore (artifacts then cannot be
+      # updated in place, only installed fresh).
       - name: Generate default debug keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
           ks="src/android/app/debug.keystore"
-          if [ ! -f "$ks" ]; then
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > "$ks"
+          elif [ ! -f "$ks" ]; then
             keytool -genkeypair -keystore "$ks" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
           fi
 

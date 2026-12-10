@@ -30,11 +30,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build glslang-tools
       # See android-ci.yml: 'default' signing config expects the public debug
-      # keystore; keystores are never committed, so generate a throwaway one.
+      # keystore; never committed to git, restored from the
+      # ANDROID_DEBUG_KEYSTORE_B64 repo secret when present (stable signing),
+      # otherwise a throwaway per-run keystore is generated.
       - name: Generate default debug keystore
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
           ks="src/android/app/debug.keystore"
-          if [ ! -f "$ks" ]; then
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_B64" ]; then
+            printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 -d > "$ks"
+          elif [ ! -f "$ks" ]; then
             keytool -genkeypair -keystore "$ks" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
           fi
       - name: Build APKs
