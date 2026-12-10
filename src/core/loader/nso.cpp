@@ -119,12 +119,19 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
     }
     // Cap the decompressed image: u32 location+size can claim ~8GiB, and a
     // resize of that size throws bad_alloc (uncaught -> terminate) on
-    // memory-constrained devices. No legitimate Switch NSO approaches 2GiB.
+    // memory-constrained devices. No legitimate Switch NSO approaches 2GiB
+    // of decompressed segment data. BSS is zero-fill, not file-backed, and
+    // some titles legitimately reserve over 2GiB of it, so it gets its own
+    // generous bound instead of counting toward the image cap; the 4GiB
+    // total also keeps the u32 image_size arithmetic below from wrapping.
     constexpr u64 MAX_NSO_IMAGE_SIZE = 0x8000'0000ULL;
-    if (static_cast<u64>(module_start) + image_end > MAX_NSO_IMAGE_SIZE ||
-        static_cast<u64>(module_start) + image_end + nso_header.segments[2].bss_size >
-            MAX_NSO_IMAGE_SIZE) {
-        LOG_ERROR(Loader, "NSO image size {} exceeds sanity cap", image_end);
+    constexpr u64 MAX_NSO_TOTAL_SIZE = 0x1'0000'0000ULL;
+    const u64 bss_size = nso_header.segments[2].bss_size;
+    const u64 image_total = static_cast<u64>(module_start) + image_end;
+    if (image_total > MAX_NSO_IMAGE_SIZE || image_total + bss_size > MAX_NSO_TOTAL_SIZE) {
+        LOG_ERROR(Loader,
+                  "NSO size exceeds sanity cap (module_start {}, image_end {}, bss {})",
+                  module_start, image_end, bss_size);
         return std::nullopt;
     }
 

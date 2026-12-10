@@ -67,6 +67,9 @@ jobs:
           key: ccache-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             ccache-${{ runner.os }}-
+          # Failed iterations still populate the cache, so the next run
+          # reuses unchanged objects instead of recompiling everything.
+          save-always: true
 
       - uses: actions/setup-java@v4
         with:
