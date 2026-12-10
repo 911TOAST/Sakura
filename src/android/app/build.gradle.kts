@@ -122,6 +122,18 @@ android {
                     }
                 }
 
+                // CI-only compiler cache: the workflow sets USE_CCACHE=1 and restores
+                // CCACHE_DIR from the Actions cache, so unchanged TUs are reused across
+                // runs instead of recompiling all ~1800 sources on a fresh runner.
+                providers.environmentVariable("USE_CCACHE").orNull?.let {
+                    if (it == "1") {
+                        arguments.addAll(listOf(
+                            "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
+                            "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                        ))
+                    }
+                }
+
                 cppFlags.addAll(
                     listOf(
                         "-O3",

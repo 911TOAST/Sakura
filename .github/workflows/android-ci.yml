@@ -60,6 +60,14 @@ jobs:
           restore-keys: |
             cpm-${{ runner.os }}-
 
+      - name: Cache compiler objects (ccache)
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-
+
       - uses: actions/setup-java@v4
         with:
           distribution: microsoft
@@ -69,7 +77,7 @@ jobs:
       - name: Install native deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build glslang-tools
+          sudo apt-get install -y ninja-build glslang-tools ccache
 
       - name: Warm Gradle wrapper
         working-directory: src/android
@@ -86,9 +94,28 @@ jobs:
           done
           exit 1
 
+      # The 'default' signing config expects $projectDir/debug.keystore with the
+      # public debug credentials hardcoded in build.gradle.kts (android /
+      # androiddebugkey). Keystores are never committed, so generate a throwaway
+      # one per run; CI artifacts are therefore not update-compatible with
+      # each other, which is fine for test builds.
+      - name: Generate default debug keystore
+        run: |
+          ks="src/android/app/debug.keystore"
+          if [ ! -f "$ks" ]; then
+            keytool -genkeypair -keystore "$ks" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Build APKs
         working-directory: src/android
+        env:
+          USE_CCACHE: "1"
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
         run: ./gradlew ${{ inputs.flavors || 'assembleMainlineRelease' }} --stacktrace
+
+      - name: Show ccache stats
+        if: always()
+        run: ccache --show-stats || true
 
       - name: Collect APKs
         if: always()
