@@ -2985,14 +2985,15 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
 
             when (state) {
-                State.STOPPED -> {
-                    NativeLibrary.surfaceChanged(currentSurface)
-                    emulationThread = Thread({
-                        Log.debug("[EmulationFragment] Starting emulation thread.")
-                        NativeLibrary.run(gamePath, programIndex, true)
-                    }, "NativeEmulation")
-                    emulationThread.start()
-                    state = State.RUNNING
+                State.STOPPED -> startEmulationLocked(programIndex, true)
+
+                State.STOPPING -> {
+                    // Previous native thread is still tearing down; the stop watcher
+                    // replays this start once it has actually exited.
+                    pendingStart = true
+                    pendingProgramIndex = programIndex
+                    pendingFrontendInitiated = true
+                    Log.debug("[EmulationFragment] Run requested while stopping; deferred.")
                 }
 
                 State.PAUSED -> {
@@ -3006,8 +3007,31 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
             }
         }
 
+        /**
+         * Caller must hold the monitor. Starts the native run thread on the current
+         * surface; settles to STOPPED instead if there is no valid surface or a start
+         * is currently blocked, so a deferred start can never spawn against a
+         * half-torn-down session.
+         */
+        private fun startEmulationLocked(programIndex: Int, frontendInitiated: Boolean) {
+            val currentSurface = surface
+            if (currentSurface == null || !currentSurface.isValid || !emulationCanStart.invoke()) {
+                Log.debug("[EmulationFragment] Start dropped: no valid surface or cannot start.")
+                pendingStart = false
+                state = State.STOPPED
+                return
+            }
+            NativeLibrary.surfaceChanged(currentSurface)
+            emulationThread = Thread({
+                Log.debug("[EmulationFragment] Starting emulation thread.")
+                NativeLibrary.run(gamePath, programIndex, frontendInitiated)
+            }, "NativeEmulation")
+            emulationThread.start()
+            state = State.RUNNING
+        }
+
         private enum class State {
-            STOPPED, RUNNING, PAUSED
+            STOPPED, RUNNING, PAUSED, STOPPING
         }
     }
 
