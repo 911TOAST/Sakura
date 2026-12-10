@@ -1,0 +1,1529 @@
+// SPDX-FileCopyrightText: Copyright 2026 suyu Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#include <algorithm>
+#include <array>
+#include <exception>
+#include <iostream>
+#include <span>
+
+#include <boost/container/small_vector.hpp>
+#include <boost/container/static_vector.hpp>
+#include <fmt/format.h>
+
+#include "video_core/renderer_vulkan/pipeline_helper.h"
+
+#include "common/bit_field.h"
+#include "common/cityhash.h"
+#include "video_core/renderer_vulkan/maxwell_to_vk.h"
+#include "video_core/renderer_vulkan/pipeline_statistics.h"
+#include "video_core/renderer_vulkan/vk_buffer_cache.h"
+#include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
+#include "video_core/renderer_vulkan/vk_render_pass_cache.h"
+#include "video_core/renderer_vulkan/vk_scheduler.h"
+#include "video_core/renderer_vulkan/vk_texture_cache.h"
+#include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/shader_notify.h"
+#include "video_core/texture_cache/texture_cache.h"
+#include "video_core/vulkan_common/vulkan_device.h"
+#include "video_core/gpu_logging/gpu_logging.h"
+#include "shader_recompiler/attribute_compaction.h"
+#include "common/settings.h"
+
+#if defined(_MSC_VER) && defined(NDEBUG)
+#define LAMBDA_FORCEINLINE [[msvc::forceinline]]
+#else
+#define LAMBDA_FORCEINLINE
+#endif
+
+namespace Vulkan {
+namespace {
+
+using boost::container::small_vector;
+using boost::container::static_vector;
+using Shader::ImageBufferDescriptor;
+using Shader::Backend::SPIRV::RENDERAREA_LAYOUT_OFFSET;
+using Shader::Backend::SPIRV::RESCALING_LAYOUT_DOWN_FACTOR_OFFSET;
+using Shader::Backend::SPIRV::RESCALING_LAYOUT_WORDS_OFFSET;
+using Tegra::Texture::TexturePair;
+using VideoCore::Surface::PixelFormat;
+using VideoCore::Surface::PixelFormatFromDepthFormat;
+using VideoCore::Surface::PixelFormatFromRenderTargetFormat;
+
+constexpr size_t NUM_STAGES = Maxwell::MaxShaderStage;
+
+DescriptorLayoutBuilder MakeBuilder(const Device& device, std::span<const Shader::Info> infos) {
+    DescriptorLayoutBuilder builder{device};
+    for (size_t index = 0; index < infos.size(); ++index) {
+        static constexpr std::array stages{
+            VK_SHADER_STAGE_VERTEX_BIT,
+            VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT,
+            VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT,
+            VK_SHADER_STAGE_GEOMETRY_BIT,
+            VK_SHADER_STAGE_FRAGMENT_BIT,
+        };
+        builder.Add(infos[index], stages.at(index));
+    }
+    return builder;
+}
+
+template <class StencilFace>
+VkStencilOpState GetStencilFaceState(const StencilFace& face) {
+    return {
+        .failOp = MaxwellToVK::StencilOp(face.ActionStencilFail()),
+        .passOp = MaxwellToVK::StencilOp(face.ActionDepthPass()),
+        .depthFailOp = MaxwellToVK::StencilOp(face.ActionDepthFail()),
+        .compareOp = MaxwellToVK::ComparisonOp(face.TestFunc()),
+        .compareMask = 0,
+        .writeMask = 0,
+        .reference = 0,
+    };
+}
+
+bool SupportsPrimitiveRestart(VkPrimitiveTopology topology) {
+    static constexpr std::array unsupported_topologies{
+        VK_PRIMITIVE_TOPOLOGY_POINT_LIST,
+        VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
+        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+        VK_PRIMITIVE_TOPOLOGY_LINE_LIST_WITH_ADJACENCY,
+        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY,
+        VK_PRIMITIVE_TOPOLOGY_PATCH_LIST,
+        // VK_PRIMITIVE_TOPOLOGY_QUAD_LIST_EXT,
+    };
+    return std::ranges::find(unsupported_topologies, topology) == unsupported_topologies.end();
+}
+
+bool IsLine(VkPrimitiveTopology topology) {
+    static constexpr std::array line_topologies{
+        VK_PRIMITIVE_TOPOLOGY_LINE_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_STRIP,
+        // VK_PRIMITIVE_TOPOLOGY_LINE_LOOP_EXT,
+    };
+    return std::ranges::find(line_topologies, topology) != line_topologies.end();
+}
+
+VkViewportSwizzleNV UnpackViewportSwizzle(u16 swizzle) {
+    union Swizzle {
+        u32 raw;
+        BitField<0, 3, Maxwell::ViewportSwizzle> x;
+        BitField<4, 3, Maxwell::ViewportSwizzle> y;
+        BitField<8, 3, Maxwell::ViewportSwizzle> z;
+        BitField<12, 3, Maxwell::ViewportSwizzle> w;
+    };
+    const Swizzle unpacked{swizzle};
+    return VkViewportSwizzleNV{
+        .x = MaxwellToVK::ViewportSwizzle(unpacked.x),
+        .y = MaxwellToVK::ViewportSwizzle(unpacked.y),
+        .z = MaxwellToVK::ViewportSwizzle(unpacked.z),
+        .w = MaxwellToVK::ViewportSwizzle(unpacked.w),
+    };
+}
+
+PixelFormat DecodeFormat(u8 encoded_format) {
+    const auto format{static_cast<Tegra::RenderTargetFormat>(encoded_format)};
+    if (format == Tegra::RenderTargetFormat::NONE) {
+        return PixelFormat::Invalid;
+    }
+    return PixelFormatFromRenderTargetFormat(format);
+}
+
+RenderPassKey MakeRenderPassKey(const FixedPipelineState& state) {
+    RenderPassKey key;
+    std::ranges::transform(state.color_formats, key.color_formats.begin(), DecodeFormat);
+    if (state.depth_enabled != 0) {
+        const auto depth_format{static_cast<Tegra::DepthFormat>(state.depth_format.Value())};
+        key.depth_format = PixelFormatFromDepthFormat(depth_format);
+    } else {
+        key.depth_format = PixelFormat::Invalid;
+    }
+    key.samples = MaxwellToVK::MsaaMode(state.msaa_mode);
+    key.optimal_layout = Settings::values.renderer_optimal_attachments.GetValue();
+    return key;
+}
+
+size_t NumAttachments(const FixedPipelineState& state) {
+    size_t num{};
+    for (size_t index = 0; index < Maxwell::NumRenderTargets; ++index) {
+        const auto format{static_cast<Tegra::RenderTargetFormat>(state.color_formats[index])};
+        if (format != Tegra::RenderTargetFormat::NONE) {
+            num = index + 1;
+        }
+    }
+    return num;
+}
+
+template <typename Spec>
+bool Passes(const std::array<vk::ShaderModule, NUM_STAGES>& modules,
+            const std::array<Shader::Info, NUM_STAGES>& stage_infos) {
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        if (!Spec::enabled_stages[stage] && modules[stage]) {
+            return false;
+        }
+        const auto& info{stage_infos[stage]};
+        if constexpr (!Spec::has_storage_buffers) {
+            if (!info.storage_buffers_descriptors.empty()) {
+                return false;
+            }
+        }
+        if constexpr (!Spec::has_texture_buffers) {
+            if (!info.texture_buffer_descriptors.empty()) {
+                return false;
+            }
+        }
+        if constexpr (!Spec::has_image_buffers) {
+            if (!info.image_buffer_descriptors.empty()) {
+                return false;
+            }
+        }
+        if constexpr (!Spec::has_images) {
+            if (!info.image_descriptors.empty()) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+using ConfigureFuncPtr = bool (*)(GraphicsPipeline*, bool);
+
+template <typename Spec, typename... Specs>
+ConfigureFuncPtr FindSpec(const std::array<vk::ShaderModule, NUM_STAGES>& modules,
+                          const std::array<Shader::Info, NUM_STAGES>& stage_infos) {
+    if constexpr (sizeof...(Specs) > 0) {
+        if (!Passes<Spec>(modules, stage_infos)) {
+            return FindSpec<Specs...>(modules, stage_infos);
+        }
+    }
+    return GraphicsPipeline::MakeConfigureSpecFunc<Spec>();
+}
+
+struct SimpleVertexFragmentSpec {
+    static constexpr std::array<bool, 5> enabled_stages{true, false, false, false, true};
+    static constexpr bool has_storage_buffers = false;
+    static constexpr bool has_texture_buffers = false;
+    static constexpr bool has_image_buffers = false;
+    static constexpr bool has_images = false;
+};
+
+struct SimpleVertexSpec {
+    static constexpr std::array<bool, 5> enabled_stages{true, false, false, false, false};
+    static constexpr bool has_storage_buffers = false;
+    static constexpr bool has_texture_buffers = false;
+    static constexpr bool has_image_buffers = false;
+    static constexpr bool has_images = false;
+};
+
+struct SimpleStorageSpec {
+    static constexpr std::array<bool, 5> enabled_stages{true, false, false, false, true};
+    static constexpr bool has_storage_buffers = true;
+    static constexpr bool has_texture_buffers = false;
+    static constexpr bool has_image_buffers = false;
+    static constexpr bool has_images = false;
+};
+
+struct SimpleImageSpec {
+    static constexpr std::array<bool, 5> enabled_stages{true, false, false, false, true};
+    static constexpr bool has_storage_buffers = false;
+    static constexpr bool has_texture_buffers = false;
+    static constexpr bool has_image_buffers = false;
+    static constexpr bool has_images = true;
+};
+
+struct DefaultSpec {
+    static constexpr std::array<bool, 5> enabled_stages{true, true, true, true, true};
+    static constexpr bool has_storage_buffers = true;
+    static constexpr bool has_texture_buffers = true;
+    static constexpr bool has_image_buffers = true;
+    static constexpr bool has_images = true;
+};
+
+ConfigureFuncPtr ConfigureFunc(const std::array<vk::ShaderModule, NUM_STAGES>& modules,
+                               const std::array<Shader::Info, NUM_STAGES>& infos) {
+    return FindSpec<SimpleVertexSpec, SimpleVertexFragmentSpec, SimpleStorageSpec, SimpleImageSpec,
+                    DefaultSpec>(modules, infos);
+}
+
+VkGraphicsPipelineLibraryFlagsEXT DynSubset(VkDynamicState s) {
+    switch (s) {
+    case VK_DYNAMIC_STATE_VERTEX_INPUT_EXT:
+    case VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT:
+    case VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT:
+    case VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE_EXT:
+        return VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT;
+    case VK_DYNAMIC_STATE_DEPTH_BOUNDS:
+    case VK_DYNAMIC_STATE_BLEND_CONSTANTS:
+    case VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK:
+    case VK_DYNAMIC_STATE_STENCIL_WRITE_MASK:
+    case VK_DYNAMIC_STATE_STENCIL_REFERENCE:
+    case VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT:
+    case VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT:
+    case VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT:
+    case VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE_EXT:
+    case VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT:
+    case VK_DYNAMIC_STATE_STENCIL_OP_EXT:
+    case VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT:
+    case VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT:
+    case VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT:
+    case VK_DYNAMIC_STATE_LOGIC_OP_EXT:
+    case VK_DYNAMIC_STATE_LOGIC_OP_ENABLE_EXT:
+    case VK_DYNAMIC_STATE_COLOR_WRITE_ENABLE_EXT:
+    case VK_DYNAMIC_STATE_ALPHA_TO_COVERAGE_ENABLE_EXT:
+    case VK_DYNAMIC_STATE_ALPHA_TO_ONE_ENABLE_EXT:
+        return VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT;
+    default:
+        return VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT;
+    }
+}
+
+std::atomic<u64> gpl_fast{0};
+std::atomic<u64> gpl_opt{0};
+std::atomic<u64> mono_builds{0};
+} // Anonymous namespace
+
+// TODO(crueter): This is the worst-formatted code I have EVER seen
+GraphicsPipeline::GraphicsPipeline(
+    Scheduler& scheduler_, BufferCache& buffer_cache_, TextureCache& texture_cache_,
+    vk::PipelineCache& pipeline_cache_, VideoCore::ShaderNotify* shader_notify,
+    const Device& device_, DescriptorPool& descriptor_pool,
+    GuestDescriptorQueue& guest_descriptor_queue_, Common::ThreadWorker* worker_thread,
+    PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
+    const GraphicsPipelineCacheKey& key_, std::array<vk::ShaderModule, NUM_STAGES> stages,
+    const std::array<const Shader::Info*, NUM_STAGES>& infos, std::shared_mutex* cache_lock_)
+    : key{key_}, device{device_}, texture_cache{texture_cache_}, buffer_cache{buffer_cache_},
+      pipeline_cache(pipeline_cache_), scheduler{scheduler_},
+      guest_descriptor_queue{guest_descriptor_queue_}, cache_lock{cache_lock_},
+      spv_modules{std::move(stages)} {
+    if (shader_notify) {
+        shader_notify->MarkShaderBuilding();
+    }
+    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+        const Shader::Info* const info{infos[stage]};
+        if (!info) {
+            continue;
+        }
+        stage_infos[stage] = *info;
+        enabled_uniform_buffer_masks[stage] = info->constant_buffer_mask;
+        std::ranges::copy(info->constant_buffer_used_sizes, uniform_buffer_sizes[stage].begin());
+        num_image_elements += Shader::NumDescriptors(info->texture_buffer_descriptors);
+        num_image_elements += Shader::NumDescriptors(info->image_buffer_descriptors);
+        num_textures += Shader::NumDescriptors(info->texture_descriptors);
+        num_image_elements += Shader::NumDescriptors(info->texture_descriptors);
+        num_image_elements += Shader::NumDescriptors(info->image_descriptors);
+        num_descriptor_entries += NumDescriptorEntries(*info);
+    }
+    fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
+    auto func{[this, shader_notify, &render_pass_cache, &descriptor_pool, pipeline_statistics,
+              worker_thread] {
+        try {
+            DescriptorLayoutBuilder builder{MakeBuilder(device, stage_infos)};
+            uses_push_descriptor = builder.CanUsePushDescriptor();
+            descriptor_set_layout = builder.CreateDescriptorSetLayout(uses_push_descriptor);
+
+            if (!uses_push_descriptor) {
+                descriptor_allocator = descriptor_pool.Allocator(device, scheduler, *descriptor_set_layout, stage_infos);
+            }
+
+            const VkDescriptorSetLayout set_layout{*descriptor_set_layout};
+            pipeline_layout = builder.CreatePipelineLayout(set_layout);
+            descriptor_update_template =
+                builder.CreateTemplate(set_layout, *pipeline_layout, uses_push_descriptor);
+
+            const VkRenderPass render_pass{render_pass_cache.Get(MakeRenderPassKey(key.state))};
+            Validate();
+            std::shared_lock<std::shared_mutex> guard;
+            if (cache_lock) {
+                guard = std::shared_lock<std::shared_mutex>{*cache_lock};
+            }
+            MakePipeline(render_pass);
+            if (pipeline_statistics && pipeline) {
+                pipeline_statistics->Collect(device, *pipeline);
+            }
+
+            std::scoped_lock lock{build_mutex};
+            is_built = true;
+            build_condvar.notify_one();
+            if (shader_notify) {
+                shader_notify->MarkShaderComplete();
+            }
+            if (gpl_active && worker_thread) {
+                worker_thread->QueueWorkLow([this] { LinkOptimized(); });
+            }
+        } catch (const std::exception& e) {
+            if (!worker_thread) {
+                // Synchronous build (warmup): let the caller count the failure, as before.
+                throw;
+            }
+            // Async build on a worker thread: an escaping exception would terminate the
+            // process, and never setting is_built would hang the next draw in WaitForBuild.
+            // Mark the build finished with a null pipeline; draws are dropped at the Record
+            // guard instead.
+            LOG_ERROR(Render_Vulkan, "Async graphics pipeline build failed (key hash {:016x}): {}",
+                      key.Hash(), e.what());
+            std::scoped_lock lock{build_mutex};
+            is_built = true;
+            build_condvar.notify_one();
+            if (shader_notify) {
+                shader_notify->MarkShaderComplete();
+            }
+        }
+    }};
+    if (worker_thread) {
+        worker_thread->QueueWorkFront(std::move(func));
+    } else {
+        func();
+    }
+    configure_func = ConfigureFunc(spv_modules, stage_infos);
+}
+
+void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
+    transition_key_hashes.push_back(transition->key.Hash());
+    transition_keys.push_back(transition->key);
+    transitions.push_back(transition);
+}
+
+u16 GraphicsPipeline::AttachmentWriteMask() const noexcept {
+    using Op = Maxwell::StencilOp::Op;
+    const FixedPipelineState& state = key.state;
+    if (!state.dynamic_state.rasterize_enable) {
+        // Rasterizer discard: nothing can be written, colour or depth/stencil.
+        return 0;
+    }
+    u16 mask = 0;
+    const auto& dynamic = state.dynamic_state;
+    for (size_t i = 0; i < Maxwell::NumRenderTargets; ++i) {
+        // color_formats stores Tegra::RenderTargetFormat; NONE means the attachment is unused.
+        if (static_cast<Tegra::RenderTargetFormat>(state.color_formats[i]) ==
+            Tegra::RenderTargetFormat::NONE) {
+            continue;
+        }
+        const auto& blend = state.attachments[i];
+        // Any channel write mask enables fragment colour output. Blend enable is irrelevant:
+        // an unblended write still stores. When colour writes are dynamically controlled
+        // (VK_EXT_color_write_enable) the runtime can disable them behind our back, but a false
+        // positive here only costs a store that could have been NONE'd — the safe direction.
+        if ((blend.raw & 0xF) != 0) {
+            mask |= static_cast<u16>(1u << i);
+        }
+    }
+    // Depth writes require both the test and the write enabled (a disabled depth test never
+    // writes, per the Vulkan spec's depth-test state rules).
+    if (dynamic.depth_test_enable && dynamic.depth_write_enable) {
+        mask |= 1u << 8;
+    }
+    // Stencil writes happen when the test is enabled and any per-face action is not KEEP. The
+    // guest stencil write masks are not part of the pipeline key, so a masked-to-zero stencil
+    // still reports as writable (conservative).
+    if (dynamic.stencil_enable) {
+        const auto& front = state.dynamic_state.front;
+        const auto& back = state.dynamic_state.back;
+        const bool front_writes = front.ActionStencilFail() != Op::Keep_D3D ||
+                                  front.ActionDepthFail() != Op::Keep_D3D ||
+                                  front.ActionDepthPass() != Op::Keep_D3D;
+        const bool back_writes = back.ActionStencilFail() != Op::Keep_D3D ||
+                                 back.ActionDepthFail() != Op::Keep_D3D ||
+                                 back.ActionDepthPass() != Op::Keep_D3D;
+        if (front_writes || back_writes) {
+            mask |= 1u << 9;
+        }
+    }
+    return mask;
+}
+
+template <typename Spec>
+bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+    // Inline capacity has to cover the rasterizer's documented maxima (MAX_IMAGE_VIEWS = 240,
+    // MAX_TEXTURES = 192), summed across all five shader stages. At 64 any material over that
+    // bound made reserve() heap-allocate on every single draw, on the GPU thread.
+    boost::container::small_vector<VideoCommon::ImageViewInOut, 256> views;
+    boost::container::small_vector<VideoCommon::SamplerId, 192> samplers;
+    views.reserve(num_image_elements);
+    samplers.reserve(num_textures);
+
+    texture_cache.SynchronizeDescriptors(false);
+
+    buffer_cache.SetUniformBuffersState(enabled_uniform_buffer_masks, &uniform_buffer_sizes);
+
+    const auto& regs{maxwell3d->regs};
+    const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
+    // Snapshot every guest descriptor handle word we read, so the draw-state reuse check in the
+    // rasterizer can detect CB content changes that register_epoch deliberately ignores.
+    descriptor_handle_addresses.clear();
+    descriptor_handle_values.clear();
+    descriptor_handle_addresses.reserve(num_image_elements + num_textures);
+    descriptor_handle_values.reserve(num_image_elements + num_textures);
+    const auto config_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
+        const Shader::Info& info{stage_infos[stage]};
+        buffer_cache.UnbindGraphicsStorageBuffers(stage);
+        if constexpr (Spec::has_storage_buffers) {
+            size_t ssbo_index{};
+            for (const auto& desc : info.storage_buffers_descriptors) {
+                ASSERT(desc.count == 1);
+                buffer_cache.BindGraphicsStorageBuffer(stage, ssbo_index, desc.cbuf_index,
+                                                       desc.cbuf_offset, desc.is_written);
+                // Snapshot the SSBO descriptor words StorageBufferBinding reads out of the const
+                // buffer (u64 guest address + u64 packed size). Without this, a game that swaps
+                // the SSBO by rewriting const-buffer data (register_epoch unchanged) would let
+                // the draw-state cache reuse the previous buffer binding.
+                const GPUVAddr ssbo_addr{
+                    maxwell3d->state.shader_stages[stage].const_buffers[desc.cbuf_index].address +
+                    desc.cbuf_offset};
+                for (u32 word = 0; word < 4; ++word) {
+                    descriptor_handle_addresses.push_back(ssbo_addr + word * sizeof(u32));
+                    descriptor_handle_values.push_back(
+                        gpu_memory->Read<u32>(ssbo_addr + word * sizeof(u32)));
+                }
+                ++ssbo_index;
+            }
+        }
+        const auto& cbufs{maxwell3d->state.shader_stages[stage].const_buffers};
+        const auto read_handle{[&](const auto& desc, u32 index) {
+            ASSERT(cbufs[desc.cbuf_index].enabled);
+            const u32 index_offset{index << desc.size_shift};
+            const u32 offset{desc.cbuf_offset + index_offset};
+            const GPUVAddr addr{cbufs[desc.cbuf_index].address + offset};
+            if constexpr (std::is_same_v<decltype(desc), const Shader::TextureDescriptor&> ||
+                          std::is_same_v<decltype(desc), const Shader::TextureBufferDescriptor&>) {
+                if (desc.has_secondary) {
+                    ASSERT(cbufs[desc.secondary_cbuf_index].enabled);
+                    const u32 second_offset{desc.secondary_cbuf_offset + index_offset};
+                    const GPUVAddr separate_addr{cbufs[desc.secondary_cbuf_index].address +
+                                                 second_offset};
+                    // Snapshot the raw (unshifted) words: DescriptorHandlesUnchanged re-reads
+                    // them unshifted, so storing the shifted value would make the check compare
+                    // mismatched quantities and disable draw-state reuse whenever a shift is
+                    // applied to a non-zero word.
+                    const u32 lhs_word{gpu_memory->Read<u32>(addr)};
+                    const u32 rhs_word{gpu_memory->Read<u32>(separate_addr)};
+                    const u32 raw{(lhs_word << desc.shift_left) |
+                                  (rhs_word << desc.secondary_shift_left)};
+                    descriptor_handle_addresses.push_back(addr);
+                    descriptor_handle_values.push_back(lhs_word);
+                    descriptor_handle_addresses.push_back(separate_addr);
+                    descriptor_handle_values.push_back(rhs_word);
+                    return TexturePair(raw, via_header_index);
+                }
+            }
+            const u32 raw{gpu_memory->Read<u32>(addr)};
+            descriptor_handle_addresses.push_back(addr);
+            descriptor_handle_values.push_back(raw);
+            return TexturePair(raw, via_header_index);
+        }};
+        const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
+            for (u32 index = 0; index < desc.count; ++index) {
+                const auto handle{read_handle(desc, index)};
+                views.push_back({
+                    .index = handle.first,
+                    .blacklist = blacklist,
+                    .id = {}
+                });
+            }
+        }};
+        if constexpr (Spec::has_texture_buffers) {
+            for (const auto& desc : info.texture_buffer_descriptors) {
+                add_image(desc, false);
+            }
+        }
+        if constexpr (Spec::has_image_buffers) {
+            for (const auto& desc : info.image_buffer_descriptors) {
+                add_image(desc, false);
+            }
+        }
+        for (const auto& desc : info.texture_descriptors) {
+            for (u32 index = 0; index < desc.count; ++index) {
+                const auto handle{read_handle(desc, index)};
+                views.push_back({handle.first});
+
+                VideoCommon::SamplerId sampler{texture_cache.GetSamplerId(handle.second, false)};
+                samplers.push_back(sampler);
+            }
+        }
+        if constexpr (Spec::has_images) {
+            for (const auto& desc : info.image_descriptors) {
+                add_image(desc, desc.is_written);
+            }
+        }
+
+        return true;
+    }};
+    if constexpr (Spec::enabled_stages[0]) {
+        config_stage(0);
+    }
+    if constexpr (Spec::enabled_stages[1]) {
+        config_stage(1);
+    }
+    if constexpr (Spec::enabled_stages[2]) {
+        config_stage(2);
+    }
+    if constexpr (Spec::enabled_stages[3]) {
+        config_stage(3);
+    }
+    if constexpr (Spec::enabled_stages[4]) {
+        config_stage(4);
+    }
+    ASSERT(views.size() == num_image_elements);
+    ASSERT(samplers.size() == num_textures);
+    texture_cache.FillImageViews(std::span(views.data(), views.size()), false, Spec::has_images);
+
+    VideoCommon::ImageViewInOut* texture_buffer_it{views.data()};
+    const auto bind_stage_info{[&](size_t stage) LAMBDA_FORCEINLINE {
+        size_t index{};
+        const auto add_buffer{[&](const auto& desc) {
+            constexpr bool is_image = std::is_same_v<decltype(desc), const ImageBufferDescriptor&>;
+            for (u32 i = 0; i < desc.count; ++i) {
+                bool is_written{false};
+                if constexpr (is_image) {
+                    is_written = desc.is_written;
+                }
+                ImageView& image_view{texture_cache.GetImageView(texture_buffer_it->id)};
+                PixelFormat format{image_view.format};
+                if constexpr (is_image) {
+                    if (const auto explicit_format{PixelFormatFromImageFormat(desc.format)}) {
+                        format = *explicit_format;
+                    }
+                }
+                buffer_cache.BindGraphicsTextureBuffer(stage, index, image_view.GpuAddr(),
+                                                       image_view.BufferSize(), format,
+                                                       is_written, is_image);
+                ++index;
+                ++texture_buffer_it;
+            }
+        }};
+        buffer_cache.UnbindGraphicsTextureBuffers(stage);
+
+        const Shader::Info& info{stage_infos[stage]};
+        if constexpr (Spec::has_texture_buffers) {
+            for (const auto& desc : info.texture_buffer_descriptors) {
+                add_buffer(desc);
+            }
+        }
+        if constexpr (Spec::has_image_buffers) {
+            for (const auto& desc : info.image_buffer_descriptors) {
+                add_buffer(desc);
+            }
+        }
+        texture_buffer_it += Shader::NumDescriptors(info.texture_descriptors);
+        if constexpr (Spec::has_images) {
+            texture_buffer_it += Shader::NumDescriptors(info.image_descriptors);
+        }
+    }};
+    if constexpr (Spec::enabled_stages[0]) {
+        bind_stage_info(0);
+    }
+    if constexpr (Spec::enabled_stages[1]) {
+        bind_stage_info(1);
+    }
+    if constexpr (Spec::enabled_stages[2]) {
+        bind_stage_info(2);
+    }
+    if constexpr (Spec::enabled_stages[3]) {
+        bind_stage_info(3);
+    }
+    if constexpr (Spec::enabled_stages[4]) {
+        bind_stage_info(4);
+    }
+
+    if (regs.transform_feedback_enabled != 0) {
+        scheduler.RequestOutsideRenderPassOperationContext();
+    }
+
+    buffer_cache.UpdateGraphicsBuffers(is_indexed);
+    buffer_cache.BindHostGeometryBuffers(is_indexed);
+
+    guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries);
+
+    RescalingPushConstant rescaling;
+    RenderAreaPushConstant render_area;
+    const VideoCommon::SamplerId* samplers_it{samplers.data()};
+    const VideoCommon::ImageViewInOut* views_it{views.data()};
+    const auto prepare_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
+        buffer_cache.BindHostStageBuffers(stage);
+        PushImageDescriptors(texture_cache, guest_descriptor_queue, stage_infos[stage], rescaling,
+                             samplers_it, views_it, device.NeedsManualShadowCompare());
+        const auto& info{stage_infos[stage]};
+        if (info.uses_render_area) {
+            render_area.uses_render_area = true;
+            render_area.words = {static_cast<float>(regs.surface_clip.width),
+                                 static_cast<float>(regs.surface_clip.height)};
+        }
+    }};
+    if constexpr (Spec::enabled_stages[0]) {
+        prepare_stage(0);
+    }
+    if constexpr (Spec::enabled_stages[1]) {
+        prepare_stage(1);
+    }
+    if constexpr (Spec::enabled_stages[2]) {
+        prepare_stage(2);
+    }
+    if constexpr (Spec::enabled_stages[3]) {
+        prepare_stage(3);
+    }
+    if constexpr (Spec::enabled_stages[4]) {
+        prepare_stage(4);
+    }
+    if (buffer_cache.any_buffer_uploaded) {
+        buffer_cache.runtime.PostCopyBarrier();
+        buffer_cache.any_buffer_uploaded = false;
+    }
+    texture_cache.UpdateRenderTargets(false);
+    const bool feedback_loop = texture_cache.CheckFeedbackLoop(
+        std::span<const VideoCommon::ImageViewInOut>{views.data(), views.size()});
+    // With the feedback-loop layout extension the draw keeps a compressible attachment layout
+    // instead of GENERAL; without it the GENERAL variant remains the only legal choice.
+    const bool feedback_layout = feedback_loop &&
+                                 device.IsExtAttachmentFeedbackLoopLayoutSupported() &&
+                                 Settings::values.renderer_feedback_loop_layout.GetValue();
+    uses_general_render_pass = feedback_loop && !feedback_layout;
+    uses_feedback_render_pass = feedback_layout;
+    ConfigureDraw(rescaling, render_area);
+
+    return true;
+}
+
+void GraphicsPipeline::WaitForBuild() {
+    if (is_built.load(std::memory_order::relaxed)) {
+        return;
+    }
+    std::unique_lock lock{build_mutex};
+    build_condvar.wait(lock, [this] { return is_built.load(std::memory_order::relaxed); });
+}
+
+void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
+                                     const RenderAreaPushConstant& render_area) {
+    scheduler.RequestRenderpass(texture_cache.GetFramebuffer(), uses_general_render_pass,
+                                uses_feedback_render_pass);
+    if (!is_built.load(std::memory_order::relaxed)) {
+        // Block the render thread here, NOT inside a scheduler command lambda. Recording
+        // build_condvar.wait onto VulkanWorker froze the worker mid-command-buffer, preventing
+        // already-recorded draws before it from being submitted and blocking all subsequent frames
+        // until the shader compiler finished, while it held an open VkCommandBuffer. Waiting on the
+        // render thread lets VulkanWorker keep draining already-recorded work. (Tiny draws block
+        // here; large async draws are dropped earlier in PipelineCache::BuiltPipeline.)
+        WaitForBuild();
+    }
+    const bool is_rescaling{texture_cache.IsRescaling()};
+    const bool update_rescaling{scheduler.UpdateRescaling(is_rescaling)};
+    const bool bind_pipeline{scheduler.UpdateGraphicsPipeline(this)};
+
+    // Log graphics pipeline binding
+    if (bind_pipeline && GPU::Logging::IsActive() &&
+        Settings::values.gpu_log_vulkan_calls.GetValue()) {
+        const std::string pipeline_info = fmt::format("hash=0x{:016x}", key.Hash());
+        GPU::Logging::GPULogger::GetInstance().LogPipelineBind(false, pipeline_info);
+    }
+
+    const void* const descriptor_data{guest_descriptor_queue.UpdateData()};
+    const size_t descriptor_data_size{num_descriptor_entries * sizeof(DescriptorUpdateEntry)};
+    const bool bind_descriptors{
+        !scheduler.CanSkipDescriptorBind(this, descriptor_data, descriptor_data_size)};
+    if (!bind_descriptors) {
+        // The identical payload is already bound; reclaim this draw's redundant copy from the
+        // ring so repeated identical draws do not drain FRAME_PAYLOAD_SIZE. Nothing references
+        // this copy: the skipped bind would have read it, and it was not recorded. The last
+        // actually-bound payload lies below this draw's upload_start, untouched.
+        guest_descriptor_queue.RewindToUploadStart();
+    }
+    const bool push_rescaling_words{
+        scheduler.UpdateRescalingWords(rescaling.Data(), !bind_pipeline)};
+    const bool needs_descriptor_cmd{descriptor_set_layout && bind_descriptors};
+    if (!bind_pipeline && !push_rescaling_words && !update_rescaling &&
+        !render_area.uses_render_area && !needs_descriptor_cmd) {
+        return;
+    }
+    // Descriptor-set reuse cache (see DescriptorSetCacheEntry in the header). The whole
+    // lookup/commit/UpdateDescriptorSet block runs inside the recorded lambda on VulkanWorker:
+    // (1) it restores the broken fallback — with the cache disabled and no push descriptors a
+    // NULL descriptor_set used to skip binding entirely, leaving the previous pipeline's sets
+    // bound; (2) it keeps every DescriptorAllocator::Commit on the worker thread, so
+    // DescriptorBank is never touched concurrently by the render thread and ComputePipeline,
+    // BlitImage or the Uint8Pass commits inside their own recorded lambdas; (3) a cache hit
+    // refreshes the pool slot's guard tick, so a later Commit cannot recycle the set while the
+    // re-binding draw is still in flight. The lambda executes during recording, while
+    // descriptor_data is still valid in the ring.
+    const bool use_descriptor_cache{descriptor_set_layout && !uses_push_descriptor &&
+                                    bind_descriptors &&
+                                    Settings::values.renderer_descriptor_cache.GetValue()};
+    scheduler.Record([this, descriptor_data, bind_pipeline,
+                      bind_descriptors, use_descriptor_cache,
+                      push_rescaling_words,
+                      rescaling_data = rescaling.Data(),
+                      is_rescaling, update_rescaling,
+                      uses_render_area = render_area.uses_render_area,
+                      render_area_data = render_area.words](vk::CommandBuffer cmdbuf) {
+        if (!pipeline && !opt_pipeline) {
+            // Async build failed (see the constructor's catch): drop this draw's commands
+            // rather than dereferencing a null VkPipeline. The pipeline stays in the cache
+            // for the session, so this key's draws are skipped until restart.
+            return;
+        }
+        if (bind_pipeline) {
+            const VkPipeline pl = (gpl_active && use_opt.load(std::memory_order_acquire))
+                                      ? *opt_pipeline
+                                      : *pipeline;
+            cmdbuf.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, pl);
+        }
+        if (push_rescaling_words) {
+            cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_ALL_GRAPHICS,
+                                 RESCALING_LAYOUT_WORDS_OFFSET, sizeof(rescaling_data),
+                                 rescaling_data.data());
+        }
+        if (update_rescaling) {
+            const f32 config_down_factor{Settings::values.resolution_info.down_factor};
+            const f32 scale_down_factor{is_rescaling ? config_down_factor : 1.0f};
+            cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_ALL_GRAPHICS,
+                                 RESCALING_LAYOUT_DOWN_FACTOR_OFFSET, sizeof(scale_down_factor),
+                                 &scale_down_factor);
+        }
+        if (uses_render_area) {
+            cmdbuf.PushConstants(*pipeline_layout, VK_SHADER_STAGE_ALL_GRAPHICS,
+                                 RENDERAREA_LAYOUT_OFFSET, sizeof(render_area_data),
+                                 &render_area_data);
+        }
+        if (!descriptor_set_layout || !bind_descriptors) {
+            return;
+        }
+        if (uses_push_descriptor) {
+            cmdbuf.PushDescriptorSetWithTemplateKHR(*descriptor_update_template, *pipeline_layout,
+                                                    0, descriptor_data);
+            return;
+        }
+        VkDescriptorSet descriptor_set{VK_NULL_HANDLE};
+        bool update_descriptors = true;
+        if (use_descriptor_cache) {
+            const u64 payload_hash{Common::CityHash64(reinterpret_cast<const char*>(descriptor_data),
+                                                      num_descriptor_entries *
+                                                          sizeof(DescriptorUpdateEntry))};
+            const MasterSemaphore& master_semaphore{scheduler.GetMasterSemaphore()};
+            const u64 gpu_tick{master_semaphore.KnownGpuTick()};
+            const u64 current_tick{master_semaphore.CurrentTick()};
+            // Invalidate expired entries in place; free slots are reused by the insert below.
+            for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+                if (entry.valid && gpu_tick >= entry.guard_tick) {
+                    entry.valid = false;
+                }
+            }
+            for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+                if (entry.valid && entry.payload_hash == payload_hash) {
+                    descriptor_set = entry.set;
+                    update_descriptors = false;
+                    // This draw re-binds the set in the current submission: re-arm the pool
+                    // slot's guard so CommitResource cannot recycle the set until the GPU
+                    // passes this tick.
+                    descriptor_allocator.RefreshGuard(entry.slot_index);
+                    entry.guard_tick = current_tick;
+                    break;
+                }
+            }
+            if (update_descriptors) {
+                u64 guard_tick{};
+                size_t slot_index{};
+                descriptor_set = descriptor_allocator.Commit(&guard_tick, &slot_index);
+                // Prefer a free slot; otherwise evict the slot under the ring cursor.
+                DescriptorSetCacheEntry* slot{};
+                for (DescriptorSetCacheEntry& entry : descriptor_set_cache) {
+                    if (!entry.valid) {
+                        slot = &entry;
+                        break;
+                    }
+                }
+                if (slot == nullptr) {
+                    slot = &descriptor_set_cache[descriptor_set_cache_cursor];
+                    descriptor_set_cache_cursor =
+                        (descriptor_set_cache_cursor + 1) % MAX_DESCRIPTOR_SET_CACHE_ENTRIES;
+                }
+                *slot = DescriptorSetCacheEntry{payload_hash, descriptor_set, guard_tick,
+                                                slot_index, true};
+            }
+        } else {
+            u64 guard_tick{};
+            descriptor_set = descriptor_allocator.Commit(&guard_tick);
+        }
+        if (update_descriptors) {
+            device.GetLogical().UpdateDescriptorSet(descriptor_set, *descriptor_update_template,
+                                                    descriptor_data);
+        }
+        cmdbuf.BindDescriptorSets(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_layout, 0,
+                                  descriptor_set, nullptr);
+    });
+}
+
+void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
+    FixedPipelineState::DynamicState dynamic{};
+    if (!key.state.extended_dynamic_state) {
+        dynamic = key.state.dynamic_state;
+    } else {
+        dynamic.raw1 = key.state.dynamic_state.raw1;
+    }
+    static_vector<VkVertexInputBindingDescription, 32> vertex_bindings;
+    static_vector<VkVertexInputBindingDivisorDescriptionEXT, 32> vertex_binding_divisors;
+    static_vector<VkVertexInputAttributeDescription, 32> vertex_attributes;
+    if (!key.state.dynamic_vertex_input) {
+        // When the host vertex attribute limit is below the guest's 32, compact the used
+        // locations the same way the SPIR-V backend does (attribute_compaction.h). Without this
+        // a module or pipeline declaring locations above the limit fails to build and the model
+        // does not render (observed on a 16-attribute ARM Mali driver).
+        // Invariant: when key.state.dynamic_vertex_input is set, the shader side is not compacted
+        // either (profile.max_vertex_input_attributes is forced to 0 in vk_pipeline_cache.cpp),
+        // because the vkCmdSetVertexInput path below always records guest locations.
+        const u32 max_vertex_attributes{device.GetMaxVertexInputAttributes()};
+        const bool compact_attributes =
+            max_vertex_attributes != 0 && max_vertex_attributes < Shader::IR::NUM_GENERICS;
+        std::array<u32, Shader::IR::NUM_GENERICS> location_map{};
+        if (compact_attributes) {
+            // Mirror MakeRuntimeInfo (vk_pipeline_cache.cpp): for VertexB the generic input
+            // types come straight from the pipeline key's vertex attributes.
+            std::array<Shader::AttributeType, Shader::IR::NUM_GENERICS> generic_input_types{};
+            auto to_attribute_type = [](const FixedPipelineState::VertexAttribute& attr) {
+                if (attr.enabled == 0) {
+                    return Shader::AttributeType::Disabled;
+                }
+                switch (attr.Type()) {
+                case Maxwell::VertexAttribute::Type::SNorm:
+                case Maxwell::VertexAttribute::Type::UNorm:
+                case Maxwell::VertexAttribute::Type::Float:
+                    return Shader::AttributeType::Float;
+                case Maxwell::VertexAttribute::Type::SInt:
+                    return Shader::AttributeType::SignedInt;
+                case Maxwell::VertexAttribute::Type::UInt:
+                    return Shader::AttributeType::UnsignedInt;
+                case Maxwell::VertexAttribute::Type::UScaled:
+                    return Shader::AttributeType::UnsignedScaled;
+                case Maxwell::VertexAttribute::Type::SScaled:
+                    return Shader::AttributeType::SignedScaled;
+                default:
+                    return Shader::AttributeType::Disabled;
+                }
+            };
+            std::ranges::transform(key.state.attributes, generic_input_types.begin(),
+                                   to_attribute_type);
+            Shader::VaryingState full_stores;
+            full_stores.mask.set();
+            location_map = Shader::CompactVertexInputLocations(
+                full_stores, stage_infos[0].loads, generic_input_types, max_vertex_attributes);
+        } else {
+            for (u32 index = 0; index < Shader::IR::NUM_GENERICS; ++index) {
+                location_map[index] = index;
+            }
+        }
+        const size_t num_vertex_arrays = (std::min)(
+            Maxwell::NumVertexArrays, static_cast<size_t>(device.GetMaxVertexInputBindings()));
+        for (size_t index = 0; index < num_vertex_arrays; ++index) {
+            const bool instanced = key.state.binding_divisors[index] != 0;
+            const auto rate =
+                instanced ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX;
+            vertex_bindings.push_back({
+                .binding = static_cast<u32>(index),
+                .stride = key.state.vertex_strides[index],
+                .inputRate = rate,
+            });
+            if (instanced) {
+                vertex_binding_divisors.push_back({
+                    .binding = static_cast<u32>(index),
+                    .divisor = key.state.binding_divisors[index],
+                });
+            }
+        }
+        for (size_t index = 0; index < key.state.attributes.size(); ++index) {
+            const auto& attribute = key.state.attributes[index];
+            if (!attribute.enabled || !stage_infos[0].loads.Generic(index)) {
+                continue;
+            }
+            if (attribute.buffer >= device.GetMaxVertexInputBindings()) {
+                continue;
+            }
+            vertex_attributes.push_back({
+                .location = location_map[index],
+                .binding = attribute.buffer,
+                .format = MaxwellToVK::VertexFormat(device, attribute.Type(), attribute.Size()),
+                .offset = attribute.offset,
+            });
+        }
+    }
+    ASSERT(vertex_attributes.size() <= device.GetMaxVertexInputAttributes());
+
+    VkPipelineVertexInputStateCreateInfo vertex_input_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .vertexBindingDescriptionCount = static_cast<u32>(vertex_bindings.size()),
+        .pVertexBindingDescriptions = vertex_bindings.data(),
+        .vertexAttributeDescriptionCount = static_cast<u32>(vertex_attributes.size()),
+        .pVertexAttributeDescriptions = vertex_attributes.data(),
+    };
+    const VkPipelineVertexInputDivisorStateCreateInfoEXT input_divisor_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_DIVISOR_STATE_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .vertexBindingDivisorCount = static_cast<u32>(vertex_binding_divisors.size()),
+        .pVertexBindingDivisors = vertex_binding_divisors.data(),
+    };
+    if (!vertex_binding_divisors.empty()) {
+        vertex_input_ci.pNext = &input_divisor_ci;
+    }
+    const bool has_tess_stages = spv_modules[1] || spv_modules[2];
+    auto input_assembly_topology = MaxwellToVK::PrimitiveTopology(device, key.state.topology);
+    if (input_assembly_topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST) {
+        if (!has_tess_stages) {
+            LOG_WARNING(Render_Vulkan, "Patch topology used without tessellation, using points");
+            input_assembly_topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
+        }
+    } else {
+        if (has_tess_stages) {
+            // The Vulkan spec requires patch list IA topology be used with tessellation
+            // shader stages. Forcing it fixes a crash on some drivers
+            LOG_WARNING(Render_Vulkan,
+                        "Patch topology not used with tessellation, using patch list");
+            input_assembly_topology = VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+        }
+    }
+    const VkPipelineInputAssemblyStateCreateInfo input_assembly_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .topology = input_assembly_topology,
+        .primitiveRestartEnable =
+        // MoltenVK/Metal always has primitive restart enabled and cannot disable it
+        device.IsMoltenVK() ? VK_TRUE :
+        (dynamic.primitive_restart_enable != 0 &&
+                ((input_assembly_topology != VK_PRIMITIVE_TOPOLOGY_PATCH_LIST &&
+                  device.IsTopologyListPrimitiveRestartSupported()) ||
+                 SupportsPrimitiveRestart(input_assembly_topology) ||
+                 (input_assembly_topology == VK_PRIMITIVE_TOPOLOGY_PATCH_LIST &&
+                  device.IsPatchListPrimitiveRestartSupported()))
+            ? VK_TRUE
+            : VK_FALSE),
+    };
+    const VkPipelineTessellationStateCreateInfo tessellation_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .patchControlPoints = key.state.patch_control_points_minus_one.Value() + 1,
+    };
+    std::array<VkViewportSwizzleNV, Maxwell::NumViewports> swizzles;
+    std::ranges::transform(key.state.viewport_swizzles, swizzles.begin(), UnpackViewportSwizzle);
+    VkPipelineViewportSwizzleStateCreateInfoNV swizzle_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_SWIZZLE_STATE_CREATE_INFO_NV,
+        .pNext = nullptr,
+        .flags = 0,
+        .viewportCount = Maxwell::NumViewports,
+        .pViewportSwizzles = swizzles.data(),
+    };
+    VkPipelineViewportDepthClipControlCreateInfoEXT ndc_info{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .negativeOneToOne = key.state.ndc_minus_one_to_one.Value() != 0 ? VK_TRUE : VK_FALSE,
+    };
+    const u32 num_viewports = std::min<u32>(device.GetMaxViewports(), Maxwell::NumViewports);
+    VkPipelineViewportStateCreateInfo viewport_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .viewportCount = num_viewports,
+        .pViewports = nullptr,
+        .scissorCount = num_viewports,
+        .pScissors = nullptr,
+    };
+    if (device.IsNvViewportSwizzleSupported()) {
+        swizzle_ci.pNext = std::exchange(viewport_ci.pNext, &swizzle_ci);
+    }
+    if (device.IsExtDepthClipControlSupported()) {
+        ndc_info.pNext = std::exchange(viewport_ci.pNext, &ndc_info);
+    }
+    VkPipelineRasterizationStateCreateInfo rasterization_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .depthClampEnable =
+        static_cast<VkBool32>(dynamic.depth_clamp_disabled == 0 ? VK_TRUE : VK_FALSE),
+        .rasterizerDiscardEnable =
+        static_cast<VkBool32>(dynamic.rasterize_enable == 0 ? VK_TRUE : VK_FALSE),
+        .polygonMode =
+        MaxwellToVK::PolygonMode(FixedPipelineState::UnpackPolygonMode(key.state.polygon_mode)),
+        .cullMode = static_cast<VkCullModeFlags>(
+            dynamic.cull_enable ? MaxwellToVK::CullFace(dynamic.CullFace()) : VK_CULL_MODE_NONE),
+        .frontFace = MaxwellToVK::FrontFace(dynamic.FrontFace()),
+        .depthBiasEnable = (dynamic.depth_bias_enable != 0 ? VK_TRUE : VK_FALSE),
+        .depthBiasConstantFactor = 0.0f,
+        .depthBiasClamp = 0.0f,
+        .depthBiasSlopeFactor = 0.0f,
+        .lineWidth = 1.0f,
+        // TODO(alekpop): Transfer from regs
+    };
+    const bool smooth_lines_supported =
+        device.IsExtLineRasterizationSupported() && device.SupportsSmoothLines();
+    const bool stippled_lines_supported =
+        device.IsExtLineRasterizationSupported() && device.SupportsStippledRectangularLines();
+    VkPipelineRasterizationLineStateCreateInfoEXT line_state{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_LINE_STATE_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .lineRasterizationMode = key.state.smooth_lines != 0 && smooth_lines_supported
+                                     ? VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT
+                                     : VK_LINE_RASTERIZATION_MODE_RECTANGULAR_EXT,
+        .stippledLineEnable =
+            (dynamic.line_stipple_enable && stippled_lines_supported) ? VK_TRUE : VK_FALSE,
+        .lineStippleFactor = key.state.line_stipple_factor,
+        .lineStipplePattern = static_cast<uint16_t>(key.state.line_stipple_pattern),
+    };
+    VkPipelineRasterizationConservativeStateCreateInfoEXT conservative_raster{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_CONSERVATIVE_STATE_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .flags = 0,
+        .conservativeRasterizationMode = key.state.conservative_raster_enable != 0
+                                             ? VK_CONSERVATIVE_RASTERIZATION_MODE_OVERESTIMATE_EXT
+                                             : VK_CONSERVATIVE_RASTERIZATION_MODE_DISABLED_EXT,
+        .extraPrimitiveOverestimationSize = 0.0f,
+    };
+    const bool supports_provoking_first_mode = device.SupportsProvokingVertexFirstMode();
+    const bool supports_provoking_last_mode = device.SupportsProvokingVertexLastMode();
+    const bool requested_provoking_last_mode = key.state.provoking_vertex_last != 0;
+    const VkProvokingVertexModeEXT provoking_vertex_mode =
+        requested_provoking_last_mode
+            ? (supports_provoking_last_mode ? VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT
+                                            : VK_PROVOKING_VERTEX_MODE_FIRST_VERTEX_EXT)
+            : (supports_provoking_first_mode ? VK_PROVOKING_VERTEX_MODE_FIRST_VERTEX_EXT
+                                             : VK_PROVOKING_VERTEX_MODE_LAST_VERTEX_EXT);
+    VkPipelineRasterizationProvokingVertexStateCreateInfoEXT provoking_vertex{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_PROVOKING_VERTEX_STATE_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .provokingVertexMode = provoking_vertex_mode,
+    };
+
+    if (IsLine(input_assembly_topology) && device.IsExtLineRasterizationSupported()) {
+        line_state.pNext = std::exchange(rasterization_ci.pNext, &line_state);
+    }
+    if (device.IsExtConservativeRasterizationSupported()) {
+        conservative_raster.pNext = std::exchange(rasterization_ci.pNext, &conservative_raster);
+    }
+    if (device.IsExtProvokingVertexSupported()) {
+        provoking_vertex.pNext = std::exchange(rasterization_ci.pNext, &provoking_vertex);
+    }
+
+    const bool supports_alpha_output = fragment_has_color0_output;
+    const bool alpha_to_one_supported = device.SupportsAlphaToOne();
+    const VkPipelineMultisampleStateCreateInfo multisample_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .rasterizationSamples = MaxwellToVK::MsaaMode(key.state.msaa_mode),
+        .sampleShadingEnable = Settings::values.sample_shading.GetValue() > 0 ? VK_TRUE : VK_FALSE,
+        .minSampleShading = f32(Settings::values.sample_shading.GetValue()) / 100.0f,
+        .pSampleMask = nullptr,
+        .alphaToCoverageEnable =
+            supports_alpha_output && key.state.alpha_to_coverage_enabled != 0 ? VK_TRUE : VK_FALSE,
+        .alphaToOneEnable = supports_alpha_output && alpha_to_one_supported &&
+                           key.state.alpha_to_one_enabled != 0 ? VK_TRUE : VK_FALSE,
+    };
+    const VkPipelineDepthStencilStateCreateInfo depth_stencil_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .depthTestEnable = dynamic.depth_test_enable,
+        .depthWriteEnable = dynamic.depth_write_enable,
+        .depthCompareOp = dynamic.depth_test_enable
+                              ? MaxwellToVK::ComparisonOp(dynamic.DepthTestFunc())
+                              : VK_COMPARE_OP_ALWAYS,
+        .depthBoundsTestEnable = dynamic.depth_bounds_enable && device.IsDepthBoundsSupported(),
+        .stencilTestEnable = dynamic.stencil_enable,
+        .front = GetStencilFaceState(dynamic.front),
+        .back = GetStencilFaceState(dynamic.back),
+        .minDepthBounds = f32(key.state.depth_bounds_min),
+        .maxDepthBounds = f32(key.state.depth_bounds_max),
+    };
+    if (dynamic.depth_bounds_enable && !device.IsDepthBoundsSupported()) {
+        LOG_WARNING(Render_Vulkan, "Depth bounds is enabled but not supported");
+    }
+    static_vector<VkPipelineColorBlendAttachmentState, Maxwell::NumRenderTargets> cb_attachments;
+    const size_t num_attachments{NumAttachments(key.state)};
+    for (size_t index = 0; index < num_attachments; ++index) {
+        static constexpr std::array mask_table{
+            VK_COLOR_COMPONENT_R_BIT,
+            VK_COLOR_COMPONENT_G_BIT,
+            VK_COLOR_COMPONENT_B_BIT,
+            VK_COLOR_COMPONENT_A_BIT,
+        };
+        const auto& blend{key.state.attachments[index]};
+        const std::array mask{blend.Mask()};
+        VkColorComponentFlags write_mask{};
+        for (size_t i = 0; i < mask_table.size(); ++i) {
+            write_mask |= mask[i] ? mask_table[i] : 0;
+        }
+        cb_attachments.push_back({
+            .blendEnable = blend.enable != 0,
+            .srcColorBlendFactor = MaxwellToVK::BlendFactor(blend.SourceRGBFactor()),
+            .dstColorBlendFactor = MaxwellToVK::BlendFactor(blend.DestRGBFactor()),
+            .colorBlendOp = MaxwellToVK::BlendEquation(blend.EquationRGB()),
+            .srcAlphaBlendFactor = MaxwellToVK::BlendFactor(blend.SourceAlphaFactor()),
+            .dstAlphaBlendFactor = MaxwellToVK::BlendFactor(blend.DestAlphaFactor()),
+            .alphaBlendOp = MaxwellToVK::BlendEquation(blend.EquationAlpha()),
+            .colorWriteMask = write_mask,
+        });
+    }
+    const VkPipelineColorBlendStateCreateInfo color_blend_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .logicOpEnable = dynamic.logic_op_enable != 0,
+        .logicOp = static_cast<VkLogicOp>(dynamic.logic_op.Value()),
+        .attachmentCount = static_cast<u32>(cb_attachments.size()),
+        .pAttachments = cb_attachments.data(),
+        .blendConstants = {}
+    };
+    static_vector<VkDynamicState, 34> dynamic_states{
+        VK_DYNAMIC_STATE_VIEWPORT,           VK_DYNAMIC_STATE_SCISSOR,
+        VK_DYNAMIC_STATE_DEPTH_BIAS,         VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+        VK_DYNAMIC_STATE_DEPTH_BOUNDS,       VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
+        VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE,
+        VK_DYNAMIC_STATE_LINE_WIDTH,
+    };
+    if (key.state.extended_dynamic_state) {
+        static constexpr std::array extended{
+            VK_DYNAMIC_STATE_CULL_MODE_EXT,
+            VK_DYNAMIC_STATE_FRONT_FACE_EXT,
+            VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE_EXT,
+            VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE_EXT,
+            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP_EXT,
+            VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE_EXT,
+            VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE_EXT,
+            VK_DYNAMIC_STATE_STENCIL_OP_EXT,
+            VK_DYNAMIC_STATE_PRIMITIVE_TOPOLOGY_EXT,
+        };
+        dynamic_states.insert(dynamic_states.end(), extended.begin(), extended.end());
+
+        // VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT
+        if (!key.state.dynamic_vertex_input) {
+            dynamic_states.push_back(VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT);
+        }
+    }
+
+    // VK_DYNAMIC_STATE_VERTEX_INPUT_EXT
+    if (key.state.dynamic_vertex_input) {
+        dynamic_states.push_back(VK_DYNAMIC_STATE_VERTEX_INPUT_EXT);
+    }
+
+    // EDS2 - Core (3 states)
+    if (key.state.extended_dynamic_state_2) {
+        static constexpr std::array extended2{
+            VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE_EXT,
+            VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE_EXT,
+            VK_DYNAMIC_STATE_RASTERIZER_DISCARD_ENABLE_EXT,
+        };
+        dynamic_states.insert(dynamic_states.end(), extended2.begin(), extended2.end());
+    }
+
+    // EDS2 - LogicOp (granular)
+    if (key.state.extended_dynamic_state_2_logic_op) {
+        dynamic_states.push_back(VK_DYNAMIC_STATE_LOGIC_OP_EXT);
+    }
+
+    // EDS3 - Blending (composite: 3 states)
+    if (key.state.extended_dynamic_state_3_blend) {
+        static constexpr std::array extended3{
+            VK_DYNAMIC_STATE_COLOR_BLEND_ENABLE_EXT,
+            VK_DYNAMIC_STATE_COLOR_BLEND_EQUATION_EXT,
+            VK_DYNAMIC_STATE_COLOR_WRITE_MASK_EXT,
+        };
+        dynamic_states.insert(dynamic_states.end(), extended3.begin(), extended3.end());
+    }
+
+    // VK_EXT_color_write_enable fallback for fully on/off render targets when EDS3 blending is not available.
+    if (!key.state.extended_dynamic_state_3_blend && key.state.color_write_enable_dynamic) {
+        dynamic_states.push_back(VK_DYNAMIC_STATE_COLOR_WRITE_ENABLE_EXT);
+    }
+
+    // EDS3 - Enables (composite: per-feature)
+    if (key.state.extended_dynamic_state_3_enables) {
+        if (device.SupportsDynamicState3DepthClampEnable()) {
+            dynamic_states.push_back(VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT);
+        }
+        if (device.SupportsDynamicState3LogicOpEnable()) {
+            dynamic_states.push_back(VK_DYNAMIC_STATE_LOGIC_OP_ENABLE_EXT);
+        }
+        if (device.SupportsDynamicState3LineRasterizationMode()) {
+            dynamic_states.push_back(VK_DYNAMIC_STATE_LINE_RASTERIZATION_MODE_EXT);
+        }
+        if (device.SupportsDynamicState3ConservativeRasterizationMode()) {
+            dynamic_states.push_back(VK_DYNAMIC_STATE_CONSERVATIVE_RASTERIZATION_MODE_EXT);
+        }
+        if (device.SupportsDynamicState3LineStippleEnable()) {
+            dynamic_states.push_back(VK_DYNAMIC_STATE_LINE_STIPPLE_ENABLE_EXT);
+        }
+        if (device.SupportsDynamicState3AlphaToCoverageEnable()) {
+            dynamic_states.push_back(VK_DYNAMIC_STATE_ALPHA_TO_COVERAGE_ENABLE_EXT);
+        }
+        if (device.SupportsDynamicState3AlphaToOneEnable()) {
+            dynamic_states.push_back(VK_DYNAMIC_STATE_ALPHA_TO_ONE_ENABLE_EXT);
+        }
+    }
+
+    const VkPipelineDynamicStateCreateInfo dynamic_state_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = 0,
+        .dynamicStateCount = static_cast<u32>(dynamic_states.size()),
+        .pDynamicStates = dynamic_states.data(),
+    };
+    [[maybe_unused]] const VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT subgroup_size_ci{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO_EXT,
+        .pNext = nullptr,
+        .requiredSubgroupSize = GuestWarpSize,
+    };
+    static_vector<VkPipelineShaderStageCreateInfo, 5> shader_stages;
+    for (size_t stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
+        if (!spv_modules[stage]) {
+            continue;
+        }
+        [[maybe_unused]] auto& stage_ci =
+            shader_stages.emplace_back(VkPipelineShaderStageCreateInfo{
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                .pNext = nullptr,
+                .flags = 0,
+                .stage = MaxwellToVK::ShaderStage(Shader::StageFromIndex(stage)),
+                .module = *spv_modules[stage],
+                .pName = "main",
+                .pSpecializationInfo = nullptr,
+            });
+    }
+    VkPipelineCreateFlags flags{};
+    if (device.IsKhrPipelineExecutablePropertiesEnabled() && Settings::values.renderer_debug.GetValue()) {
+        flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+    }
+
+    const VkGraphicsPipelineCreateInfo mono_ci{
+        .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+        .pNext = nullptr,
+        .flags = flags,
+        .stageCount = static_cast<u32>(shader_stages.size()),
+        .pStages = shader_stages.data(),
+        .pVertexInputState = &vertex_input_ci,
+        .pInputAssemblyState = &input_assembly_ci,
+        .pTessellationState = &tessellation_ci,
+        .pViewportState = &viewport_ci,
+        .pRasterizationState = &rasterization_ci,
+        .pMultisampleState = &multisample_ci,
+        .pDepthStencilState = &depth_stencil_ci,
+        .pColorBlendState = &color_blend_ci,
+        .pDynamicState = &dynamic_state_ci,
+        .layout = *pipeline_layout,
+        .renderPass = render_pass,
+        .subpass = 0,
+        .basePipelineHandle = nullptr,
+        .basePipelineIndex = 0,
+    };
+
+    // Require graphicsPipelineLibraryFastLinking: without fast linking, building 4 sub-libraries +
+    // a fast-linked pipeline + a background LTO pipeline and retaining everything is a net loss on
+    // mobile drivers. Only use GPL when the driver guarantees fast linking.
+    const bool use_gpl = Settings::values.use_graphics_pipeline_library.GetValue() &&
+                         device.SupportsGraphicsPipelineLibrary() &&
+                         device.SupportsGraphicsPipelineLibraryFastLinking();
+    if (!use_gpl) {
+        pipeline = device.GetLogical().CreateGraphicsPipeline(mono_ci, *pipeline_cache);
+        mono_builds.fetch_add(1, std::memory_order_relaxed);
+    } else {
+        try {
+            static_vector<VkDynamicState, 34> vi_ds;
+            static_vector<VkDynamicState, 34> pr_ds;
+            static_vector<VkDynamicState, 34> fs_ds;
+            static_vector<VkDynamicState, 34> fo_ds;
+            for (const VkDynamicState s : dynamic_states) {
+                const VkGraphicsPipelineLibraryFlagsEXT sub{DynSubset(s)};
+                if (sub == VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT) {
+                    vi_ds.push_back(s);
+                } else if (sub == VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT) {
+                    fo_ds.push_back(s);
+                } else if (sub == VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT) {
+                    pr_ds.push_back(s);
+                } else {
+                    fs_ds.push_back(s);
+                }
+            }
+            static_vector<VkPipelineShaderStageCreateInfo, 5> pre_stages;
+            static_vector<VkPipelineShaderStageCreateInfo, 5> frag_stages;
+            for (const auto& st : shader_stages) {
+                if (st.stage == VK_SHADER_STAGE_FRAGMENT_BIT) {
+                    frag_stages.push_back(st);
+                } else {
+                    pre_stages.push_back(st);
+                }
+            }
+            const static_vector<VkPipelineShaderStageCreateInfo, 5> no_stages;
+            const auto mk_lib = [&](VkGraphicsPipelineLibraryFlagsEXT sub,
+                                    const VkPipelineVertexInputStateCreateInfo* vi,
+                                    const VkPipelineInputAssemblyStateCreateInfo* ia,
+                                    const VkPipelineTessellationStateCreateInfo* ts,
+                                    const VkPipelineViewportStateCreateInfo* vp,
+                                    const VkPipelineRasterizationStateCreateInfo* rs,
+                                    const VkPipelineMultisampleStateCreateInfo* ms,
+                                    const VkPipelineDepthStencilStateCreateInfo* ds,
+                                    const VkPipelineColorBlendStateCreateInfo* cb,
+                                    const static_vector<VkDynamicState, 34>& dsv,
+                                    const static_vector<VkPipelineShaderStageCreateInfo, 5>& stg) {
+                const VkGraphicsPipelineLibraryCreateInfoEXT lib{
+                    .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT,
+                    .pNext = nullptr,
+                    .flags = sub,
+                };
+                const VkPipelineDynamicStateCreateInfo dci{
+                    .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+                    .pNext = nullptr,
+                    .flags = 0,
+                    .dynamicStateCount = static_cast<u32>(dsv.size()),
+                    .pDynamicStates = dsv.data(),
+                };
+                return device.GetLogical().CreateGraphicsPipeline({
+                    .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                    .pNext = &lib,
+                    .flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR |
+                             VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT,
+                    .stageCount = static_cast<u32>(stg.size()),
+                    .pStages = stg.data(),
+                    .pVertexInputState = vi,
+                    .pInputAssemblyState = ia,
+                    .pTessellationState = ts,
+                    .pViewportState = vp,
+                    .pRasterizationState = rs,
+                    .pMultisampleState = ms,
+                    .pDepthStencilState = ds,
+                    .pColorBlendState = cb,
+                    .pDynamicState = &dci,
+                    .layout = *pipeline_layout,
+                    .renderPass = render_pass,
+                    .subpass = 0,
+                    .basePipelineHandle = nullptr,
+                    .basePipelineIndex = 0,
+                }, *pipeline_cache);
+            };
+            gpl_libs[0] = mk_lib(VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT,
+                                 &vertex_input_ci, &input_assembly_ci, nullptr, nullptr, nullptr,
+                                 nullptr, nullptr, nullptr, vi_ds, no_stages);
+            gpl_libs[1] = mk_lib(VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT,
+                                 nullptr, nullptr, &tessellation_ci, &viewport_ci, &rasterization_ci,
+                                 &multisample_ci, nullptr, nullptr, pr_ds, pre_stages);
+            gpl_libs[2] = mk_lib(VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT, nullptr,
+                                 nullptr, nullptr, nullptr, nullptr, &multisample_ci, nullptr,
+                                 nullptr, fs_ds, frag_stages);
+            gpl_libs[3] = mk_lib(VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT,
+                                 nullptr, nullptr, nullptr, nullptr, nullptr, &multisample_ci,
+                                 &depth_stencil_ci, &color_blend_ci, fo_ds, no_stages);
+            const std::array<VkPipeline, 4> lib_handles{*gpl_libs[0], *gpl_libs[1], *gpl_libs[2],
+                                                        *gpl_libs[3]};
+            const VkPipelineLibraryCreateInfoKHR link{
+                .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+                .pNext = nullptr,
+                .libraryCount = static_cast<u32>(lib_handles.size()),
+                .pLibraries = lib_handles.data(),
+            };
+            pipeline = device.GetLogical().CreateGraphicsPipeline({
+                .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+                .pNext = &link,
+                .flags = 0,
+                .stageCount = 0,
+                .pStages = nullptr,
+                .pVertexInputState = nullptr,
+                .pInputAssemblyState = nullptr,
+                .pTessellationState = nullptr,
+                .pViewportState = nullptr,
+                .pRasterizationState = nullptr,
+                .pMultisampleState = nullptr,
+                .pDepthStencilState = nullptr,
+                .pColorBlendState = nullptr,
+                .pDynamicState = nullptr,
+                .layout = *pipeline_layout,
+                .renderPass = render_pass,
+                .subpass = 0,
+                .basePipelineHandle = nullptr,
+                .basePipelineIndex = 0,
+            }, *pipeline_cache);
+            gpl_render_pass = render_pass;
+            gpl_active = true;
+            gpl_fast.fetch_add(1, std::memory_order_relaxed);
+        } catch (const vk::Exception& e) {
+            LOG_WARNING(Render_Vulkan, "[GPL] fast-link failed, using monolithic: {}", e.what());
+            gpl_active = false;
+            pipeline = device.GetLogical().CreateGraphicsPipeline(mono_ci, *pipeline_cache);
+            mono_builds.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
+    const u64 build_total{gpl_fast.load(std::memory_order_relaxed) +
+                          mono_builds.load(std::memory_order_relaxed)};
+    if (build_total != 0 && (build_total % 64) == 0) {
+        LOG_INFO(Render_Vulkan, "[PipelineBuild] fast={} opt={} mono={}",
+                 gpl_fast.load(std::memory_order_relaxed),
+                 gpl_opt.load(std::memory_order_relaxed),
+                 mono_builds.load(std::memory_order_relaxed));
+    }
+
+    // Log graphics pipeline creation
+    if (GPU::Logging::IsActive()) {
+        const std::string pipeline_info = fmt::format(
+            "GraphicsPipeline created: stages={}, attachments={}",
+            shader_stages.size(),
+            color_blend_ci.attachmentCount
+        );
+        GPU::Logging::GPULogger::GetInstance().LogPipelineStateChange(pipeline_info);
+    }
+}
+
+void GraphicsPipeline::LinkOptimized() {
+    if (!gpl_active) {
+        return;
+    }
+    const std::array<VkPipeline, 4> lib_handles{*gpl_libs[0], *gpl_libs[1], *gpl_libs[2],
+                                                *gpl_libs[3]};
+    const VkPipelineLibraryCreateInfoKHR link{
+        .sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR,
+        .pNext = nullptr,
+        .libraryCount = static_cast<u32>(lib_handles.size()),
+        .pLibraries = lib_handles.data(),
+    };
+    try {
+        opt_pipeline = device.GetLogical().CreateGraphicsPipeline({
+            .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+            .pNext = &link,
+            .flags = VK_PIPELINE_CREATE_LINK_TIME_OPTIMIZATION_BIT_EXT,
+            .stageCount = 0,
+            .pStages = nullptr,
+            .pVertexInputState = nullptr,
+            .pInputAssemblyState = nullptr,
+            .pTessellationState = nullptr,
+            .pViewportState = nullptr,
+            .pRasterizationState = nullptr,
+            .pMultisampleState = nullptr,
+            .pDepthStencilState = nullptr,
+            .pColorBlendState = nullptr,
+            .pDynamicState = nullptr,
+            .layout = *pipeline_layout,
+            .renderPass = gpl_render_pass,
+            .subpass = 0,
+            .basePipelineHandle = nullptr,
+            .basePipelineIndex = 0,
+        }, *pipeline_cache);
+        use_opt.store(true, std::memory_order_release);
+        gpl_opt.fetch_add(1, std::memory_order_relaxed);
+        // The 4 intermediate library VkPipelines were created with
+        // VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT only to feed this LTO link.
+        // Once optimized_pipeline is linked (and fast-link is no longer needed), release them so we
+        // don't retain 4 sub-libraries per variant forever. (Intermediate libraries are not bound
+        // directly; draws bind `pipeline`/`opt_pipeline`.)
+        for (auto& lib : gpl_libs) {
+            lib.reset();
+        }
+    } catch (const vk::Exception& e) {
+        LOG_WARNING(Render_Vulkan, "[GPL] optimized link failed, keeping fast-link: {}", e.what());
+    }
+}
+
+void GraphicsPipeline::Validate() {
+    size_t num_images{};
+    for (const auto& info : stage_infos) {
+        num_images += Shader::NumDescriptors(info.texture_buffer_descriptors);
+        num_images += Shader::NumDescriptors(info.image_buffer_descriptors);
+        num_images += Shader::NumDescriptors(info.texture_descriptors);
+        num_images += Shader::NumDescriptors(info.image_descriptors);
+    }
+    ASSERT(num_images == num_image_elements);
+}
+
+} // namespace Vulkan

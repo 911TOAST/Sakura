@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material 3 Expressive shape scale, matching ui/theme/SuyuM3.kt. -->
+<resources>
+
+    <style name="ShapeAppearance.Suyu.ExtraSmall" parent="ShapeAppearance.Material3.Corner.ExtraSmall">
+        <item name="cornerSize">8dp</item>
+    </style>
+    <style name="ShapeAppearance.Suyu.Small" parent="ShapeAppearance.Material3.Corner.Small">
+        <item name="cornerSize">14dp</item>
+    </style>
+    <style name="ShapeAppearance.Suyu.Medium" parent="ShapeAppearance.Material3.Corner.Medium">
+        <item name="cornerSize">22dp</item>
+    </style>
+    <!-- Artwork that sits flush against the top of an expressive card. -->
+    <style name="ShapeAppearance.Suyu.MediumTop" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">22dp</item>
+        <item name="cornerSizeTopRight">22dp</item>
+        <item name="cornerSizeBottomLeft">0dp</item>
+        <item name="cornerSizeBottomRight">0dp</item>
+    </style>
+    <style name="ShapeAppearance.Suyu.Large" parent="ShapeAppearance.Material3.Corner.Large">
+        <item name="cornerSize">30dp</item>
+    </style>
+    <style name="ShapeAppearance.Suyu.ExtraLarge" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">40dp</item>
+    </style>
+    <style name="ShapeAppearance.Suyu.Full" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">50%</item>
+    </style>
+
+</resources>

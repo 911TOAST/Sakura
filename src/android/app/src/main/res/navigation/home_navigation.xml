@@ -1,0 +1,264 @@
+<?xml version="1.0" encoding="utf-8"?>
+<navigation xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/home_navigation"
+    app:startDestination="@id/gamesFragment">
+
+    <!-- The start destination must not carry enter animations: when the activity is
+         recreated (home -> reopen) the NavHost re-applies them and the library replays
+         its entrance over the returning window. Motion lives in the fragment itself. -->
+    <fragment
+        android:id="@+id/gamesFragment"
+        android:name="org.yuzu.yuzu_emu.ui.GamesFragment"
+        android:label="PlatformGamesFragment" />
+        <!-- Shared-axis X: the settings panel slides in over the library, and the library
+             settles back to the left instead of being swapped out instantly. -->
+        <action
+            android:id="@+id/action_gamesFragment_to_homeSettingsFragment"
+            app:destination="@id/homeSettingsFragment"
+            app:enterAnim="@anim/settings_panel_in"
+            app:exitAnim="@anim/settings_panel_out"
+            app:popEnterAnim="@anim/settings_panel_pop_in"
+            app:popExitAnim="@anim/settings_panel_pop_out" />
+        <action
+            android:id="@+id/action_gamesFragment_to_updateFragment"
+            app:destination="@id/updateFragment"
+            app:enterAnim="@anim/sakura_fade_through_in"
+            app:exitAnim="@anim/sakura_fade_through_out"
+            app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+            app:popExitAnim="@anim/sakura_fade_through_pop_out" />
+
+    <fragment
+        android:id="@+id/homeSettingsFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.HomeSettingsFragment"
+        android:label="HomeSettingsFragment" />
+
+    <fragment
+        android:id="@+id/updateFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.UpdateFragment"
+        android:label="UpdateFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out" />
+
+    <fragment
+        android:id="@+id/firstTimeSetupFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.SetupFragment"
+        android:label="FirstTimeSetupFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out">
+        <action
+            android:id="@+id/action_firstTimeSetupFragment_to_gamesFragment"
+            app:destination="@id/gamesFragment"
+            app:popUpTo="@id/firstTimeSetupFragment"
+            app:popUpToInclusive="true" />
+    </fragment>
+
+    <fragment
+        android:id="@+id/aboutFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.AboutFragment"
+        android:label="AboutFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out" />
+
+    <fragment
+        android:id="@+id/licensesFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.LicensesFragment"
+        android:label="LicensesFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out" />
+
+    <activity
+        android:id="@+id/emulationActivity"
+        android:name="org.yuzu.yuzu_emu.activities.EmulationActivity"
+        android:label="EmulationActivity">
+        <argument
+            android:name="game"
+            app:argType="org.yuzu.yuzu_emu.model.Game"
+            app:nullable="true"
+            android:defaultValue="@null" />
+        <argument
+            android:name="custom"
+            app:argType="boolean"
+            android:defaultValue="false" />
+    </activity>
+
+    <action
+        android:id="@+id/action_global_emulationActivity"
+        app:destination="@id/emulationActivity"
+        app:launchSingleTop="true" />
+
+    <activity
+        android:id="@+id/settingsActivity"
+        android:name="org.yuzu.yuzu_emu.features.settings.ui.SettingsActivity"
+        android:label="SettingsActivity">
+        <argument
+            android:name="game"
+            app:argType="org.yuzu.yuzu_emu.model.Game"
+            app:nullable="true" />
+        <argument
+            android:name="menuTag"
+            app:argType="org.yuzu.yuzu_emu.features.settings.model.Settings$MenuTag" />
+    </activity>
+
+    <action
+        android:id="@+id/action_global_settingsActivity"
+        app:destination="@id/settingsActivity" />
+    <activity
+        android:id="@+id/settingsSubscreenActivity"
+        android:name="org.yuzu.yuzu_emu.features.settings.ui.SettingsSubscreenActivity"
+        android:label="SettingsSubscreenActivity">
+        <argument
+            android:name="destination"
+            app:argType="org.yuzu.yuzu_emu.features.settings.ui.SettingsSubscreen" />
+        <argument
+            android:name="game"
+            app:argType="org.yuzu.yuzu_emu.model.Game"
+            app:nullable="true"
+            android:defaultValue="@null" />
+    </activity>
+    <action
+        android:id="@+id/action_global_settingsSubscreenActivity"
+        app:destination="@id/settingsSubscreenActivity" />
+    <fragment
+        android:id="@+id/installableFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.InstallableFragment"
+        android:label="InstallableFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out" />
+    <fragment
+        android:id="@+id/driverManagerFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.DriverManagerFragment"
+        android:label="DriverManagerFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out">
+        <argument
+            android:name="game"
+            app:argType="org.yuzu.yuzu_emu.model.Game"
+            app:nullable="true"
+            android:defaultValue="@null" />
+    </fragment>
+    <fragment
+        android:id="@+id/appletLauncherFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.AppletLauncherFragment"
+        android:label="AppletLauncherFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out">
+        <action
+            android:id="@+id/action_appletLauncherFragment_to_cabinetLauncherDialogFragment"
+            app:destination="@id/cabinetLauncherDialogFragment" />
+    </fragment>
+    <dialog
+        android:id="@+id/cabinetLauncherDialogFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.CabinetLauncherDialogFragment"
+        android:label="CabinetLauncherDialogFragment" />
+    <fragment
+        android:id="@+id/gameFoldersFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.GameFoldersFragment"
+        android:label="GameFoldersFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out" />
+    <fragment
+        android:id="@+id/perGamePropertiesFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.GamePropertiesFragment"
+        android:label="PerGamePropertiesFragment">
+        <argument
+            android:name="game"
+            app:argType="org.yuzu.yuzu_emu.model.Game" />
+        <action
+            android:id="@+id/action_perGamePropertiesFragment_to_gameInfoFragment"
+            app:destination="@id/gameInfoFragment" />
+        <action
+            android:id="@+id/action_perGamePropertiesFragment_to_addonsFragment"
+            app:destination="@id/addonsFragment" />
+        <action
+            android:id="@+id/action_perGamePropertiesFragment_to_driverManagerFragment"
+            app:destination="@id/driverManagerFragment" />
+        <action
+            android:id="@+id/action_perGamePropertiesFragment_to_freedrenoSettingsFragment"
+            app:destination="@id/freedrenoSettingsFragment" />
+    </fragment>
+    <action
+        android:id="@+id/action_global_perGamePropertiesFragment"
+        app:destination="@id/perGamePropertiesFragment" />
+    <fragment
+        android:id="@+id/gameInfoFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.GameInfoFragment"
+        android:label="GameInfoFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out">
+        <argument
+            android:name="game"
+            app:argType="org.yuzu.yuzu_emu.model.Game" />
+    </fragment>
+    <fragment
+        android:id="@+id/addonsFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.AddonsFragment"
+        android:label="AddonsFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out">
+        <argument
+            android:name="game"
+            app:argType="org.yuzu.yuzu_emu.model.Game" />
+    </fragment>
+    <fragment
+        android:id="@+id/driverFetcherFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.DriverFetcherFragment"
+        android:label="fragment_driver_fetcher"
+        tools:layout="@layout/fragment_driver_fetcher"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out" />
+    <fragment
+        android:id="@+id/freedrenoSettingsFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.FreedrenoSettingsFragment"
+        android:label="@string/freedreno_settings_title">
+        <argument
+            android:name="game"
+            app:argType="org.yuzu.yuzu_emu.model.Game"
+            app:nullable="true"
+            android:defaultValue="@null" />
+    </fragment>
+    <fragment
+        android:id="@+id/profileManagerFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.ProfileManagerFragment"
+        android:label="ProfileManagerFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out">
+        <action
+            android:id="@+id/action_profileManagerFragment_to_newUserDialog"
+            app:destination="@id/newUserDialogFragment" />
+    </fragment>
+    <fragment
+        android:id="@+id/newUserDialogFragment"
+        android:name="org.yuzu.yuzu_emu.fragments.EditUserDialogFragment"
+        android:label="NewUserDialogFragment"
+        app:enterAnim="@anim/sakura_fade_through_in"
+        app:exitAnim="@anim/sakura_fade_through_out"
+        app:popEnterAnim="@anim/sakura_fade_through_pop_in"
+        app:popExitAnim="@anim/sakura_fade_through_pop_out" />
+
+</navigation>

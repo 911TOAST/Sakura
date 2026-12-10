@@ -1,0 +1,85 @@
+name: Release v0.04 latest
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Android
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Init submodules
+        run: |
+          git -c submodule."externals/ownfoil".update=none -c submodule."externals/nxdumptool".update=none -c submodule."externals/nxapi".update=none -c submodule."externals/nx-optimizer".update=none submodule update --init --recursive --depth=1
+      - name: Fix submodule headers
+        run: |
+          f="externals/dynarmic/externals/mcl/include/boost/variant.hpp"
+          if [ -f "$f" ] && grep -q 'C:/Users' "$f"; then
+            printf '// Forwarding header\n#include <boost/variant/variant.hpp>\n#include <boost/variant/recursive_variant.hpp>\n#include <boost/variant/recursive_wrapper.hpp>\n#include <boost/variant/get.hpp>\n#include <boost/variant/apply_visitor.hpp>\n#include <boost/variant/static_visitor.hpp>\n#include <boost/variant/visitor_ptr.hpp>\n' > "$f"
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: microsoft
+          java-version: '17'
+      - name: Install native deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build glslang-tools
+      - name: Build APKs
+        working-directory: src/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleLegacyRelease assembleMainlineRelease assembleOptimizedRelease --stacktrace
+      - name: Collect APKs
+        run: |
+          rm -rf _pkg && mkdir _pkg
+          # The in-app updater (src/common/net/net.cpp) matches assets by
+          # suffix: standard.apk / optimized.apk / legacy.apk. Gradle names
+          # its outputs app-{flavor}-release.apk, so rename on the way out.
+          find src/android -name 'app-mainline-release.apk' -exec cp {} _pkg/standard.apk \;
+          find src/android -name 'app-optimized-release.apk' -exec cp {} _pkg/optimized.apk \;
+          find src/android -name 'app-legacy-release.apk' -exec cp {} _pkg/legacy.apk \;
+          ls -lh _pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: _pkg/*.apk
+
+  release:
+    name: Publish Release
+    if: always()
+    needs: [build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: List artifacts
+        run: find artifacts -type f || echo "No artifacts found"
+      - name: Delete existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete "v0.04-latest" --repo ${{ github.repository }} --yes 2>/dev/null || true
+          git push --delete origin "v0.04-latest" 2>/dev/null || true
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          FILES=$(find artifacts -type f -name '*.zip' -o -name '*.tar.gz' -o -name '*.apk')
+          if [ -z "$FILES" ]; then
+            echo "No artifacts to release"
+            exit 1
+          fi
+          echo "Releasing: $FILES"
+          gh release create "v0.04-latest" \
+            --repo ${{ github.repository }} \
+            --title "suyu v0.04 latest" \
+            --notes "Automated build. Built by GitHub Actions." \
+            --prerelease \
+            $FILES

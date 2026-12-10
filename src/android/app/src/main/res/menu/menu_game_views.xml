@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <group android:checkableBehavior="single">
+        <item
+            android:id="@+id/view_grid"
+            android:icon="@drawable/ic_m3_grid_view"
+            android:title="@string/view_grid" />
+        <item
+            android:id="@+id/view_grid_compact"
+            android:icon="@drawable/ic_m3_view_module"
+            android:title="@string/view_grid_compact" />
+        <item
+            android:id="@+id/view_list"
+            android:icon="@drawable/ic_m3_view_agenda"
+            android:title="@string/view_list" />
+        <item
+            android:id="@+id/view_cinema"
+            android:icon="@drawable/ic_album"
+            android:title="@string/view_cinema" />
+        <item
+            android:id="@+id/view_carousel"
+            android:icon="@drawable/ic_m3_view_carousel"
+            android:title="@string/view_carousel" />
+        <item
+            android:id="@+id/view_landscape_showcase"
+            android:icon="@drawable/ic_m3_view_module"
+            android:title="@string/view_landscape_showcase" />
+    </group>
+</menu>

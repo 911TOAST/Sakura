@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!-- Material You theme: falls back to the base Sakura palette until the
+         runtime dynamic-color overlay (DynamicColors.applyIfAvailable) is
+         applied in ThemeHelper. Theme attributes resolve to wallpaper-derived
+         colors on Android 12+, day or night. -->
+    <style name="Theme.Yuzu.Main.MaterialYou" parent="Theme.Yuzu.Main">
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Sakura</item>
+    </style>
+
+</resources>

@@ -1,0 +1,452 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.Yuzu.Splash.Main" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/suyu_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/sakura_splash</item>
+        <item name="windowSplashScreenAnimationDuration">760</item>
+        <item name="postSplashScreenTheme">@style/Theme.Yuzu.Main</item>
+    </style>
+
+    <!-- Black backgrounds live in values-night, but ThemeHelper applies this overlay before the
+         activity configuration is rebuilt. Keeping a light-mode copy means the lookup can never
+         fail with Resources.NotFoundException and take the activity down with it. -->
+    <style name="ThemeOverlay.Yuzu.Dark" parent="">
+        <item name="colorSurface">@android:color/black</item>
+        <item name="android:colorBackground">@android:color/black</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- MaterialAlertDialogBuilder checks this marker even when the base is Material3. -->
+        <item name="isMaterialTheme">true</item>
+        <item name="colorPrimary">@color/suyu_primary</item>
+        <item name="colorOnPrimary">@color/suyu_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/suyu_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/suyu_onPrimaryContainer</item>
+        <item name="colorSecondary">@color/suyu_secondary</item>
+        <item name="colorOnSecondary">@color/suyu_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/suyu_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/suyu_onSecondaryContainer</item>
+        <item name="colorTertiary">@color/suyu_tertiary</item>
+        <item name="colorOnTertiary">@color/suyu_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/suyu_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/suyu_onTertiaryContainer</item>
+        <item name="android:colorBackground">@color/suyu_background</item>
+        <item name="colorOnBackground">@color/suyu_onBackground</item>
+        <item name="colorSurface">@color/suyu_surface</item>
+        <item name="colorOnSurface">@color/suyu_onSurface</item>
+        <item name="colorSurfaceVariant">@color/suyu_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/suyu_onSurfaceVariant</item>
+        <item name="colorSurfaceDim">@color/suyu_surfaceDim</item>
+        <item name="colorSurfaceBright">@color/suyu_surfaceBright</item>
+        <item name="colorSurfaceContainerLowest">@color/suyu_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/suyu_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/suyu_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/suyu_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/suyu_surfaceContainerHighest</item>
+        <item name="colorOutline">@color/suyu_outline</item>
+        <item name="colorOutlineVariant">@color/suyu_outlineVariant</item>
+        <item name="colorError">@color/suyu_error</item>
+        <item name="colorErrorContainer">@color/suyu_errorContainer</item>
+        <item name="colorOnError">@color/suyu_onError</item>
+        <item name="colorOnErrorContainer">@color/suyu_onErrorContainer</item>
+        <item name="android:shadowColor">@color/yuzu_shadow</item>
+        <item name="android:fontFamily">@font/google_sans</item>
+        <item name="fontFamily">@font/google_sans</item>
+
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+
+        <item name="sliderStyle">@style/YuzuSlider</item>
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Sakura</item>
+        <item name="materialCardViewStyle">@style/SuyuMaterialCard</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Suyu.BottomSheetDialog</item>
+
+        <!-- Material 3 expressive type + shape scale -->
+        <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance.Suyu.Small</item>
+        <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.Suyu.Medium</item>
+        <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance.Suyu.Large</item>
+        <item name="shapeAppearanceCornerExtraSmall">@style/ShapeAppearance.Suyu.ExtraSmall</item>
+        <item name="shapeAppearanceCornerSmall">@style/ShapeAppearance.Suyu.Small</item>
+        <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.Suyu.Medium</item>
+        <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.Suyu.Large</item>
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.Suyu.ExtraLarge</item>
+        <item name="materialButtonStyle">@style/SuyuButton.Primary</item>
+        <item name="materialButtonOutlinedStyle">@style/SuyuButton.Secondary</item>
+        <item name="textAppearanceDisplayLarge">@style/TextAppearance.Suyu.DisplayLarge</item>
+        <item name="textAppearanceDisplayMedium">@style/TextAppearance.Suyu.DisplayMedium</item>
+        <item name="textAppearanceDisplaySmall">@style/TextAppearance.Suyu.DisplaySmall</item>
+        <item name="textAppearanceHeadlineLarge">@style/TextAppearance.Suyu.HeadlineLarge</item>
+        <item name="textAppearanceHeadlineMedium">@style/TextAppearance.Suyu.HeadlineMedium</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Suyu.HeadlineSmall</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.Suyu.TitleLarge</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.Suyu.TitleMedium</item>
+        <item name="textAppearanceTitleSmall">@style/TextAppearance.Suyu.TitleSmall</item>
+        <item name="textAppearanceBodyLarge">@style/TextAppearance.Suyu.BodyLarge</item>
+        <item name="textAppearanceBodyMedium">@style/TextAppearance.Suyu.BodyMedium</item>
+        <item name="textAppearanceBodySmall">@style/TextAppearance.Suyu.BodySmall</item>
+        <item name="textAppearanceLabelLarge">@style/TextAppearance.Suyu.LabelLarge</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance.Suyu.LabelMedium</item>
+        <item name="textAppearanceLabelSmall">@style/TextAppearance.Suyu.LabelSmall</item>
+
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <!-- Popup menu theme -->
+        <item name="popupMenuStyle">@style/YuzuPopupMenu</item>
+    </style>
+
+    <style name="Theme.suyu.Main" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="isMaterialTheme">true</item>
+        <!-- Primary colors -->
+        <item name="colorPrimary">@color/suyu_primary</item>
+        <item name="colorOnPrimary">@color/suyu_onPrimary</item>
+        <item name="colorPrimaryContainer">@color/suyu_primaryContainer</item>
+        <item name="colorOnPrimaryContainer">@color/suyu_onPrimaryContainer</item>
+        <!-- Secondary colors -->
+        <item name="colorSecondary">@color/suyu_secondary</item>
+        <item name="colorOnSecondary">@color/suyu_onSecondary</item>
+        <item name="colorSecondaryContainer">@color/suyu_secondaryContainer</item>
+        <item name="colorOnSecondaryContainer">@color/suyu_onSecondaryContainer</item>
+        <!-- Tertiary colors -->
+        <item name="colorTertiary">@color/suyu_tertiary</item>
+        <item name="colorOnTertiary">@color/suyu_onTertiary</item>
+        <item name="colorTertiaryContainer">@color/suyu_tertiaryContainer</item>
+        <item name="colorOnTertiaryContainer">@color/suyu_onTertiaryContainer</item>
+        <!-- Background and surface -->
+        <item name="android:colorBackground">@color/suyu_background</item>
+        <item name="colorOnBackground">@color/suyu_onBackground</item>
+        <item name="colorSurface">@color/suyu_surface</item>
+        <item name="colorOnSurface">@color/suyu_onSurface</item>
+        <item name="colorSurfaceVariant">@color/suyu_surfaceVariant</item>
+        <item name="colorOnSurfaceVariant">@color/suyu_onSurfaceVariant</item>
+        <item name="colorSurfaceDim">@color/suyu_surfaceDim</item>
+        <item name="colorSurfaceBright">@color/suyu_surfaceBright</item>
+        <item name="colorSurfaceContainerLowest">@color/suyu_surfaceContainerLowest</item>
+        <item name="colorSurfaceContainerLow">@color/suyu_surfaceContainerLow</item>
+        <item name="colorSurfaceContainer">@color/suyu_surfaceContainer</item>
+        <item name="colorSurfaceContainerHigh">@color/suyu_surfaceContainerHigh</item>
+        <item name="colorSurfaceContainerHighest">@color/suyu_surfaceContainerHighest</item>
+        <!-- Outline and borders -->
+        <item name="colorOutline">@color/suyu_outline</item>
+        <item name="colorOutlineVariant">@color/suyu_outlineVariant</item>
+        <!-- Error colors -->
+        <item name="colorError">@color/suyu_error</item>
+        <item name="colorErrorContainer">@color/suyu_errorContainer</item>
+        <item name="colorOnError">@color/suyu_onError</item>
+        <item name="colorOnErrorContainer">@color/suyu_onErrorContainer</item>
+        <!-- System UI -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <!-- Other theme attributes -->
+        <item name="android:shadowColor">@color/suyu_shadow</item>
+        <item name="sliderStyle">@style/SuyuSlider</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <!-- Material dialog theme -->
+        <item name="materialAlertDialogTheme">@style/SuyuMaterialDialog</item>
+        <item name="materialCardViewStyle">@style/SuyuMaterialCard</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Suyu.BottomSheetDialog</item>
+        <!-- Popup menu theme -->
+        <item name="popupMenuStyle">@style/SuyuPopupMenu</item>
+        <item name="android:textColorPrimary">@color/suyu_onBackground</item>
+        <item name="android:itemTextAppearance">@style/TextAppearance.Material3.BodyLarge</item>
+        <!-- Material 3 expressive type + shape scale -->
+        <item name="shapeAppearanceSmallComponent">@style/ShapeAppearance.Suyu.Small</item>
+        <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.Suyu.Medium</item>
+        <item name="shapeAppearanceLargeComponent">@style/ShapeAppearance.Suyu.Large</item>
+        <item name="shapeAppearanceCornerExtraSmall">@style/ShapeAppearance.Suyu.ExtraSmall</item>
+        <item name="shapeAppearanceCornerSmall">@style/ShapeAppearance.Suyu.Small</item>
+        <item name="shapeAppearanceCornerMedium">@style/ShapeAppearance.Suyu.Medium</item>
+        <item name="shapeAppearanceCornerLarge">@style/ShapeAppearance.Suyu.Large</item>
+        <item name="shapeAppearanceCornerExtraLarge">@style/ShapeAppearance.Suyu.ExtraLarge</item>
+        <item name="materialButtonStyle">@style/SuyuButton.Primary</item>
+        <item name="materialButtonOutlinedStyle">@style/SuyuButton.Secondary</item>
+        <item name="textAppearanceDisplayLarge">@style/TextAppearance.Suyu.DisplayLarge</item>
+        <item name="textAppearanceDisplayMedium">@style/TextAppearance.Suyu.DisplayMedium</item>
+        <item name="textAppearanceDisplaySmall">@style/TextAppearance.Suyu.DisplaySmall</item>
+        <item name="textAppearanceHeadlineLarge">@style/TextAppearance.Suyu.HeadlineLarge</item>
+        <item name="textAppearanceHeadlineMedium">@style/TextAppearance.Suyu.HeadlineMedium</item>
+        <item name="textAppearanceHeadlineSmall">@style/TextAppearance.Suyu.HeadlineSmall</item>
+        <item name="textAppearanceTitleLarge">@style/TextAppearance.Suyu.TitleLarge</item>
+        <item name="textAppearanceTitleMedium">@style/TextAppearance.Suyu.TitleMedium</item>
+        <item name="textAppearanceTitleSmall">@style/TextAppearance.Suyu.TitleSmall</item>
+        <item name="textAppearanceBodyLarge">@style/TextAppearance.Suyu.BodyLarge</item>
+        <item name="textAppearanceBodyMedium">@style/TextAppearance.Suyu.BodyMedium</item>
+        <item name="textAppearanceBodySmall">@style/TextAppearance.Suyu.BodySmall</item>
+        <item name="textAppearanceLabelLarge">@style/TextAppearance.Suyu.LabelLarge</item>
+        <item name="textAppearanceLabelMedium">@style/TextAppearance.Suyu.LabelMedium</item>
+        <item name="textAppearanceLabelSmall">@style/TextAppearance.Suyu.LabelSmall</item>
+        <item name="android:fontFamily">@font/google_sans</item>
+        <item name="fontFamily">@font/google_sans</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Blue" parent="Theme.Yuzu.Main">
+        <!-- Blue theme colors -->
+        <item name="colorPrimary">@color/yuzu_primary_blue</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_blue</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_blue</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_blue</item>
+        <item name="colorSecondary">@color/yuzu_secondary_blue</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_blue</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_blue</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_blue</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_blue</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_blue</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_blue</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_blue</item>
+        <item name="android:colorBackground">@color/yuzu_background_blue</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_blue</item>
+        <item name="colorSurface">@color/yuzu_surface_blue</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_blue</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_blue</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_blue</item>
+        <item name="colorOutline">@color/yuzu_outline_blue</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_blue</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_blue</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_blue</item>
+
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Blue</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Red" parent="Theme.Yuzu.Main">
+        <!-- Red theme colors -->
+        <item name="colorPrimary">@color/yuzu_primary_red</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_red</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_red</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_red</item>
+        <item name="colorSecondary">@color/yuzu_secondary_red</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_red</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_red</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_red</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_red</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_red</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_red</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_red</item>
+        <item name="android:colorBackground">@color/yuzu_background_red</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_red</item>
+        <item name="colorSurface">@color/yuzu_surface_red</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_red</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_red</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_red</item>
+        <item name="colorOutline">@color/yuzu_outline_red</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_red</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_red</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_red</item>
+
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Red</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Green" parent="Theme.Yuzu.Main">
+        <!-- Green theme colors -->
+        <item name="colorPrimary">@color/yuzu_primary_green</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_green</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_green</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_green</item>
+        <item name="colorSecondary">@color/yuzu_secondary_green</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_green</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_green</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_green</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_green</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_green</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_green</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_green</item>
+        <item name="android:colorBackground">@color/yuzu_background_green</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_green</item>
+        <item name="colorSurface">@color/yuzu_surface_green</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_green</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_green</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_green</item>
+        <item name="colorOutline">@color/yuzu_outline_green</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_green</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_green</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_green</item>
+
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Green</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Orange" parent="Theme.Yuzu.Main">
+        <!-- Orange theme colors -->
+        <item name="colorPrimary">@color/yuzu_primary_orange</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_orange</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_orange</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_orange</item>
+        <item name="colorSecondary">@color/yuzu_secondary_orange</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_orange</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_orange</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_orange</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_orange</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_orange</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_orange</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_orange</item>
+        <item name="android:colorBackground">@color/yuzu_background_orange</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_orange</item>
+        <item name="colorSurface">@color/yuzu_surface_orange</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_orange</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_orange</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_orange</item>
+        <item name="colorOutline">@color/yuzu_outline_orange</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_orange</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_orange</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_orange</item>
+
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Orange</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Yellow" parent="Theme.Yuzu.Main">
+        <!-- Yellow theme colors -->
+        <item name="colorPrimary">@color/yuzu_primary_yellow</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_yellow</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_yellow</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_yellow</item>
+        <item name="colorSecondary">@color/yuzu_secondary_yellow</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_yellow</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_yellow</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_yellow</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_yellow</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_yellow</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_yellow</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_yellow</item>
+        <item name="android:colorBackground">@color/yuzu_background_yellow</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_yellow</item>
+        <item name="colorSurface">@color/yuzu_surface_yellow</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_yellow</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_yellow</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_yellow</item>
+        <item name="colorOutline">@color/yuzu_outline_yellow</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_yellow</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_yellow</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_yellow</item>
+
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Yellow</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Violet" parent="Theme.Yuzu.Main">
+        <!-- Violet theme colors -->
+        <item name="colorPrimary">@color/yuzu_primary_violet</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_violet</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_violet</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_violet</item>
+        <item name="colorSecondary">@color/yuzu_secondary_violet</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_violet</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_violet</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_violet</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_violet</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_violet</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_violet</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_violet</item>
+        <item name="android:colorBackground">@color/yuzu_background_violet</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_violet</item>
+        <item name="colorSurface">@color/yuzu_surface_violet</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_violet</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_violet</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_violet</item>
+        <item name="colorOutline">@color/yuzu_outline_violet</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_violet</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_violet</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_violet</item>
+
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Violet</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Cyan" parent="Theme.Yuzu.Main">
+        <!-- Cyan theme colors -->
+        <item name="colorPrimary">@color/yuzu_primary_cyan</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_cyan</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_cyan</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_cyan</item>
+        <item name="colorSecondary">@color/yuzu_secondary_cyan</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_cyan</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_cyan</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_cyan</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_cyan</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_cyan</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_cyan</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_cyan</item>
+        <item name="android:colorBackground">@color/yuzu_background_cyan</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_cyan</item>
+        <item name="colorSurface">@color/yuzu_surface_cyan</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_cyan</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_cyan</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_cyan</item>
+        <item name="colorOutline">@color/yuzu_outline_cyan</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_cyan</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_cyan</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_cyan</item>
+
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Cyan</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Gray" parent="Theme.Yuzu.Main">
+        <!-- Gray Theme Colors -->
+        <item name="colorPrimary">@color/yuzu_primary_gray</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_gray</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_gray</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_gray</item>
+        <item name="colorSecondary">@color/yuzu_secondary_gray</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_gray</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_gray</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_gray</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_gray</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_gray</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_gray</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_gray</item>
+        <item name="android:colorBackground">@color/yuzu_background_gray</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_gray</item>
+        <item name="colorSurface">@color/yuzu_surface_gray</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_gray</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_gray</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_gray</item>
+        <item name="colorOutline">@color/yuzu_outline_gray</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_gray</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_gray</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_gray</item>
+
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.Gray</item>
+    </style>
+
+    <style name="Theme.Yuzu.Main.Pink" parent="Theme.Yuzu.Main">
+        <!-- Pink Theme Colors -->
+        <item name="colorPrimary">@color/yuzu_primary_pink</item>
+        <item name="colorOnPrimary">@color/yuzu_onPrimary_pink</item>
+        <item name="colorPrimaryContainer">@color/yuzu_primaryContainer_pink</item>
+        <item name="colorOnPrimaryContainer">@color/yuzu_onPrimaryContainer_pink</item>
+        <item name="colorSecondary">@color/yuzu_secondary_pink</item>
+        <item name="colorOnSecondary">@color/yuzu_onSecondary_pink</item>
+        <item name="colorSecondaryContainer">@color/yuzu_secondaryContainer_pink</item>
+        <item name="colorOnSecondaryContainer">@color/yuzu_onSecondaryContainer_pink</item>
+        <item name="colorTertiary">@color/yuzu_tertiary_pink</item>
+        <item name="colorOnTertiary">@color/yuzu_onTertiary_pink</item>
+        <item name="colorTertiaryContainer">@color/yuzu_tertiaryContainer_pink</item>
+        <item name="colorOnTertiaryContainer">@color/yuzu_onTertiaryContainer_pink</item>
+        <item name="android:colorBackground">@color/yuzu_background_pink</item>
+        <item name="colorOnBackground">@color/yuzu_onBackground_pink</item>
+        <item name="colorSurface">@color/yuzu_surface_pink</item>
+        <item name="colorOnSurface">@color/yuzu_onSurface_pink</item>
+        <item name="colorSurfaceVariant">@color/yuzu_surfaceVariant_pink</item>
+        <item name="colorOnSurfaceVariant">@color/yuzu_onSurfaceVariant_pink</item>
+        <item name="colorOutline">@color/yuzu_outline_pink</item>
+        <item name="colorOnSurfaceInverse">@color/yuzu_inverseOnSurface_pink</item>
+        <item name="colorSurfaceInverse">@color/yuzu_inverseSurface_pink</item>
+        <item name="colorPrimaryInverse">@color/yuzu_inversePrimary_pink</item>
+        <item name="materialAlertDialogTheme">@style/YuzuMaterialDialog.PINK</item>
+    </style>
+
+    <!-- Boot-screen variants. Empty-parent overlays that only override the splash window
+         attributes; MainActivity applies one at random before installSplashScreen() resolves
+         the icon, so every launch can boot with a different screen. -->
+    <style name="Theme.Yuzu.Splash.Orbits" parent="">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_orbits</item>
+        <item name="windowSplashScreenAnimationDuration">800</item>
+    </style>
+
+    <style name="Theme.Yuzu.Splash.Ring" parent="">
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_ring</item>
+        <item name="windowSplashScreenAnimationDuration">920</item>
+    </style>
+
+</resources>
