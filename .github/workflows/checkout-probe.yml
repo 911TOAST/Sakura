@@ -1,0 +1,17 @@
+name: Checkout Probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Show checked out tree
+        run: |
+          git rev-parse HEAD
+          git rev-parse --show-object-format
+          ls src/android/gradlew
+          echo PROBE_OK
