@@ -212,7 +212,7 @@ class GameInfoFragment : Fragment() {
             game.version = details.version
             binding.versionField.setText(details.version)
             binding.version.setVisible(details.version.isNotEmpty())
-            binding.firmwareStatus.setText(
+            binding.firmwareStatus?.setText(
                 when {
                     !details.hasProgramId -> R.string.unknown_value
                     details.firmwareRequired && details.firmwareAvailable ->
@@ -222,11 +222,11 @@ class GameInfoFragment : Fragment() {
                     else -> R.string.firmware_not_required
                 }
             )
-            binding.fakeAppletsStatus.setText(
+            binding.fakeAppletsStatus?.setText(
                 if (details.fakeApplets) R.string.fake_applets_enabled
                 else R.string.fake_applets_disabled
             )
-            binding.requirementsCard.setVisible(true)
+            binding.requirementsCard?.setVisible(true)
         }
     }
 

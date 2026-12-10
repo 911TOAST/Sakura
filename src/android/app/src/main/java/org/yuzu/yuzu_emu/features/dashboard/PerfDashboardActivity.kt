@@ -625,9 +625,9 @@ private fun FrametimeGraph(times: DoubleArray, modifier: Modifier = Modifier) {
     Canvas(
         modifier = modifier.semantics {
             contentDescription = if (times.isEmpty()) {
-                'No frametime data'
+                "No frametime data"
             } else {
-                'Frametime graph, average %.1f milliseconds'.format(Locale.US, times.average())
+                "Frametime graph, average %.1f milliseconds".format(Locale.US, times.average())
             }
         }
     ) {

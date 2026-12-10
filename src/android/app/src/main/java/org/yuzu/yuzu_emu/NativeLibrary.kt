@@ -406,7 +406,7 @@ object NativeLibrary {
         emulationActivity.runOnUiThread {
             val shown = try {
                 if (!emulationActivity.isFinishing && !emulationActivity.isDestroyed &&
-                    !emulationActivity.isStateSaved
+                    !emulationActivity.supportFragmentManager.isStateSaved
                 ) {
                     onCoreErrorImpl(title, message)
                     true
