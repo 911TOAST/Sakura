@@ -74,7 +74,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "org.suyu.suyu_emu"
+        applicationId = "com.sakura.emulator"
         minSdk = 26
         targetSdk = 36
         versionName = getGitVersion()
@@ -179,7 +179,11 @@ android {
             }
         }
         create("default") {
-            storeFile = file("$projectDir/debug.keystore")
+            // Local builds sign with ~/.secret, which lives OUTSIDE the repo so it can
+            // never be committed or uploaded by accident. CI restores/generates
+            // debug.keystore in the workspace instead, which takes precedence there.
+            val ciKeystore = file("$projectDir/debug.keystore")
+            storeFile = if (ciKeystore.exists()) ciKeystore else file("$projectDir/../../../../.secret")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
@@ -270,7 +274,7 @@ android {
             dimension = "version"
             manifestPlaceholders += mapOf("appNameBase" to "Sakura Optimized")
             resValue("string", "app_name_suffixed", "Sakura Optimized")
-            applicationId = "org.suyu.suyu_emu.optimized"
+            applicationId = "com.sakura.emulator.optimized"
 
             externalNativeBuild {
                 cmake {
@@ -314,7 +318,7 @@ android {
             dimension = "version"
             manifestPlaceholders += mapOf("appNameBase" to "Sakura Legacy")
             resValue("string", "app_name_suffixed", "Sakura Legacy")
-            applicationId = "org.suyu.suyu_legacy"
+            applicationId = "com.sakura.emulator.legacy"
 
             externalNativeBuild {
                 cmake {
