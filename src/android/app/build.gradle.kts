@@ -125,12 +125,19 @@ android {
                 // CI-only compiler cache: the workflow sets USE_CCACHE=1 and restores
                 // CCACHE_DIR from the Actions cache, so unchanged TUs are reused across
                 // runs instead of recompiling all ~1800 sources on a fresh runner.
+                // AGP builds in a random .cxx/<hash> dir whose absolute path leaks into
+                // linemarkers/__FILE__/debug info and changes ccache's hash every run
+                // (run 8: 355 MB restored, 1.3% hits), so map the repo root to a fixed
+                // prefix; the workflow also sets CCACHE_BASEDIR for the same reason.
                 providers.environmentVariable("USE_CCACHE").orNull?.let {
                     if (it == "1") {
+                        val repoRoot = rootDir.parentFile.parentFile.absolutePath
                         arguments.addAll(listOf(
                             "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
                             "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                            "-DCMAKE_C_FLAGS=-ffile-prefix-map=$repoRoot=/sakura",
                         ))
+                        cppFlags.add("-ffile-prefix-map=$repoRoot=/sakura")
                     }
                 }
 
