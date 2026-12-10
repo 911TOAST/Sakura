@@ -115,6 +115,8 @@ jobs:
 
       - name: Show ccache stats
         if: always()
+        env:
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
         run: ccache --show-stats || true
 
       - name: Collect APKs
