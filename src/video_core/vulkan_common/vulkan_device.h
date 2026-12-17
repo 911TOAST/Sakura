@@ -338,7 +338,7 @@ public:
     std::array<u8, VK_UUID_SIZE> GetPipelineCacheUUID() const {
         std::array<u8, VK_UUID_SIZE> uuid{};
         for (size_t i = 0; i < VK_UUID_SIZE; ++i) {
-            uuid[i] = properties.physical_id.pipelineCacheUUID[i];
+            uuid[i] = properties.properties.pipelineCacheUUID[i];
         }
         return uuid;
     }
