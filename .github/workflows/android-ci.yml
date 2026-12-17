@@ -35,6 +35,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
+      # This repository stores its objects with SHA-256. actions/checkout runs
+      # `git init` (which defaults to SHA-1) and then fails to fetch the commit by
+      # object id unless git's default object format matches the remote.
+      - name: Configure git object format
+        run: git config --global init.defaultObjectFormat sha256
+
       - uses: actions/checkout@v4
 
       - name: Init submodules
