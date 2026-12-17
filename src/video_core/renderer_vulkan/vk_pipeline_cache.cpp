@@ -617,6 +617,12 @@ size_t GetBootPipelineWorkers() {
 #endif
 }
 
+u64 SteadyNowUs() noexcept {
+    return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count());
+}
+
 } // Anonymous namespace
 
 size_t ComputePipelineCacheKey::Hash() const noexcept {
@@ -1183,6 +1189,10 @@ ComputePipeline* PipelineCache::CurrentComputePipeline() {
     if (!is_new) {
         // A null entry is a negative-cached failed build, not a hit.
         if (pipeline) {
+            if (!pipeline->IsBuilt() && use_asynchronous_shaders && !precompile_all) {
+                runtime_statistics->RecordDroppedDraw();
+                return nullptr;
+            }
             runtime_statistics->RecordCacheHit();
         }
         return pipeline.get();
@@ -1194,7 +1204,26 @@ ComputePipeline* PipelineCache::CurrentComputePipeline() {
         compute_cache.erase(pair);
         return nullptr;
     }
+    if (!pipeline->IsBuilt() && use_asynchronous_shaders && !precompile_all) {
+        // The pipeline is compiling on a worker. Returning it would make Configure block the
+        // render thread on WaitForBuild for the whole driver compile (the exact compute-shader
+        // stutter this path exists to avoid). Drop the dispatch this frame like a large async
+        // graphics draw; once built the cache entry returns normally.
+        runtime_statistics->RecordDroppedDraw();
+        return nullptr;
+    }
     return pipeline.get();
+}
+
+void PipelineCache::TickFrame() {
+    if (++stutter_report_frames < kStutterReportFrames) {
+        return;
+    }
+    stutter_report_frames = 0;
+    if (!Settings::values.renderer_pipeline_stutter_stats.GetValue()) {
+        return;
+    }
+    runtime_statistics->ReportStutter();
 }
 
 void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading,
@@ -1672,6 +1701,13 @@ GraphicsPipeline* PipelineCache::BuiltPipeline(GraphicsPipeline* pipeline) const
     if (!use_asynchronous_shaders || precompile_all) {
         return pipeline;
     }
+    if (Settings::values.renderer_pipeline_drop_all.GetValue()) {
+        // Experimental heavy de-stutter: never let the render thread block on a pending build.
+        // Even the tiny one-shot draws are dropped; once the worker finishes, the cache entry
+        // returns the built pipeline normally.
+        runtime_statistics->RecordDroppedDraw();
+        return nullptr;
+    }
     // If games are using a small index count, we can assume these are full screen quads.
     // Usually these shaders are only used once for building textures so we can assume they
     // can't be built async
@@ -1690,6 +1726,7 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
     if (out_cache_payload) {
         out_cache_payload->clear();
     }
+    const u64 render_work_start_us{SteadyNowUs()};
     auto hash = key.Hash();
     LOG_INFO(Render_Vulkan, "0x{:016x}", hash);
     size_t env_index{0};
@@ -1876,6 +1913,11 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline(
         }
         *out_cache_payload = SerializeCachedStages(stages, shader_cache_salt);
     }
+    if (statistics) {
+        // Translation + SPIR-V emission + shader-module creation all ran on the calling (render)
+        // thread; this is the per-miss hitch separate from the worker-side driver build.
+        statistics->RecordRenderWork(true, SteadyNowUs() - render_work_start_us);
+    }
     Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};
     return std::make_unique<GraphicsPipeline>(
         scheduler, buffer_cache, texture_cache, vulkan_pipeline_cache, &shader_notify, device,
@@ -1952,8 +1994,8 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline() {
 
     main_pools.ReleaseContents();
     std::vector<u8> cache_payload;
-    auto pipeline{CreateGraphicsPipeline(main_pools, graphics_key, environments.Span(), nullptr,
-                                         true, &cache_payload)};
+    auto pipeline{CreateGraphicsPipeline(main_pools, graphics_key, environments.Span(),
+                                         runtime_statistics.get(), true, &cache_payload)};
     cache_dirty.fetch_add(1, std::memory_order_relaxed);
     RequestCheckpoint();
     if (!pipeline || pipeline_cache_filename.empty()) {
@@ -1984,7 +2026,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
 
     main_pools.ReleaseContents();
     std::vector<u8> cache_payload;
-    auto pipeline{CreateComputePipeline(main_pools, key, env, nullptr, true, &cache_payload)};
+    auto pipeline{CreateComputePipeline(main_pools, key, env, runtime_statistics.get(), true, &cache_payload)};
     cache_dirty.fetch_add(1, std::memory_order_relaxed);
     RequestCheckpoint();
     if (!pipeline || pipeline_cache_filename.empty()) {
@@ -2005,6 +2047,7 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     if (out_cache_payload) {
         out_cache_payload->clear();
     }
+    const u64 render_work_start_us{SteadyNowUs()};
     auto hash = key.Hash();
     if (device.HasBrokenCompute()) {
         LOG_ERROR(Render_Vulkan, "Skipping 0x{:016x}", hash);
@@ -2073,6 +2116,10 @@ std::unique_ptr<ComputePipeline> PipelineCache::CreateComputePipeline(
     if (device.HasDebuggingToolAttached()) {
         const auto name{fmt::format("Shader {:016x}", key.unique_hash)};
         spv_module.SetObjectNameEXT(name.c_str());
+    }
+    if (statistics) {
+        // Translation + SPIR-V emission + shader-module creation on the calling (render) thread.
+        statistics->RecordRenderWork(false, SteadyNowUs() - render_work_start_us);
     }
     Common::ThreadWorker* const thread_worker{build_in_parallel ? &workers : nullptr};
     return std::make_unique<ComputePipeline>(device, scheduler, vulkan_pipeline_cache, descriptor_pool,

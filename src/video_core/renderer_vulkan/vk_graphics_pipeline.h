@@ -194,6 +194,8 @@ private:
     Scheduler& scheduler;
     GuestDescriptorQueue& guest_descriptor_queue;
     std::shared_mutex* cache_lock{};
+    /// Runtime statistics used for stutter attribution (wait/driver-build/latency counters).
+    PipelineStatistics* stutter_statistics{};
 
     bool (*configure_func)(GraphicsPipeline*, bool){};
 
