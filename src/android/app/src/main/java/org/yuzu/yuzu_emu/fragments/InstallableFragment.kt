@@ -342,7 +342,7 @@ class InstallableFragment : Fragment() {
 
                     cacheSaveDir.deleteRecursively()
                 } catch (e: Exception) {
-                    android.util.Log.e('InstallableFragment', 'Save import failed', e)
+                    android.util.Log.e("InstallableFragment", "Save import failed", e)
                     Toast.makeText(
                         YuzuApplication.appContext,
                         getString(R.string.fatal_error),

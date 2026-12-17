@@ -2838,7 +2838,9 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
                         }
                         surfaceSentToNative = false
                         if (pendingStart) {
-                            startEmulationLocked(pendingProgramIndex, pendingFrontendInitiated)
+                            pendingStart = false
+                            state = State.STOPPED
+                            runWithValidSurface(pendingProgramIndex)
                         } else {
                             state = State.STOPPED
                         }
@@ -3007,7 +3009,7 @@ class EmulationFragment : Fragment(), SurfaceHolder.Callback {
         }
 
         private enum class State {
-            STOPPED, RUNNING, PAUSED
+            STOPPED, STOPPING, RUNNING, PAUSED
         }
     }
 

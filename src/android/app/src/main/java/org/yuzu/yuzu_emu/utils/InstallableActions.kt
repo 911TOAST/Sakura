@@ -179,7 +179,7 @@ object InstallableActions {
                     activity.getString(R.string.save_file_imported_success)
                 }
             } catch (e: Exception) {
-                android.util.Log.e('InstallableActions', 'Firmware install failed', e)
+                android.util.Log.e("InstallableActions", "Firmware install failed", e)
                 messageToShow = activity.getString(R.string.fatal_error)
             } finally {
                 cacheFirmwareDir.deleteRecursively()
@@ -210,7 +210,7 @@ object InstallableActions {
                     activity.getString(R.string.firmware_uninstalled_failure)
                 }
             } catch (e: Exception) {
-                android.util.Log.e('InstallableActions', 'Firmware uninstall failed', e)
+                android.util.Log.e("InstallableActions", "Firmware uninstall failed", e)
                 activity.getString(R.string.fatal_error)
             }
             messageToShow
@@ -388,7 +388,7 @@ object InstallableActions {
             // Unzip beside the live data first: a corrupt archive must not
             // destroy the existing user directory before it is replaced.
             NativeConfig.unloadGlobalConfig()
-            val stagingDir = File(userDirectory + '.import_tmp')
+            val stagingDir = File(userDirectory + ".import_tmp")
             stagingDir.deleteRecursively()
             try {
                 FileUtil.unzipToInternalStorage(
@@ -399,7 +399,7 @@ object InstallableActions {
                 File(userDirectory).deleteRecursively()
                 stagingDir.copyRecursively(File(userDirectory), overwrite = true)
             } catch (e: Exception) {
-                android.util.Log.e('InstallableActions', 'User data import failed', e)
+                android.util.Log.e("InstallableActions", "User data import failed", e)
                 stagingDir.deleteRecursively()
                 return@newInstance MessageDialogFragment.newInstance(
                     activity,

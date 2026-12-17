@@ -41,8 +41,8 @@ class CoreErrorDialogFragment : DialogFragment() {
             // The emulation thread is waiting on this decision: back/outside dismissal must
             // not silently count as "Continue".
             .setCancelable(false)
-            .setCanceledOnTouchOutside(false)
             .create()
+            .apply { setCanceledOnTouchOutside(false) }
 
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
