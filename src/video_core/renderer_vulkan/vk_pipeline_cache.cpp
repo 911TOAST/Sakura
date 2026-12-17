@@ -2148,7 +2148,7 @@ size_t PipelineCache::SerializeVulkanPipelineCache(const std::filesystem::path& 
             }
             if (result != VK_SUCCESS) {
                 LOG_ERROR(Render_Vulkan, "Failed to read Vulkan driver pipeline cache: {}",
-                          string_VkResult(result));
+                          static_cast<s32>(result));
                 return std::numeric_limits<size_t>::max();
             }
             cache_size = required;
