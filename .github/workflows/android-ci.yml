@@ -92,6 +92,26 @@ jobs:
           sudo apt-get install -y ninja-build glslang-tools ccache
           ccache --version
 
+      # Release flavors sign with signing config "default", which expects
+      # src/android/app/debug.keystore. Keystores are not committed, so CI restores the
+      # same generated debug keystore from cache (stable signing key across CI runs) or
+      # creates it once with keytool.
+      - name: Cache CI debug keystore
+        id: keystore-cache
+        uses: actions/cache@v4
+        with:
+          path: src/android/app/debug.keystore
+          key: sakura-ci-debug-keystore-v1
+
+      - name: Create CI debug keystore
+        if: steps.keystore-cache.outputs.cache-hit != 'true'
+        run: |
+          keytool -genkeypair \
+            -keystore src/android/app/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Warm Gradle wrapper
         working-directory: src/android
         run: |
