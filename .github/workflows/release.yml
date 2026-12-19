@@ -29,6 +29,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build glslang-tools
+      - name: Cache CI debug keystore
+        id: keystore-cache
+        uses: actions/cache@v4
+        with:
+          path: src/android/app/debug.keystore
+          key: sakura-ci-debug-keystore-v1
+      - name: Create CI debug keystore
+        if: steps.keystore-cache.outputs.cache-hit != 'true'
+        run: |
+          keytool -genkeypair \
+            -keystore src/android/app/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
       - name: Build APKs
         working-directory: src/android
         run: |

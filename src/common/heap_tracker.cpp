@@ -14,18 +14,23 @@ namespace Common {
 namespace {
 
 s64 GetMaxPermissibleResidentMapCount() {
-    // Default value.
-    s64 value = 65530;
+    // Process-wide constant: reading /proc and logging once avoids an open/parse/log per
+    // HeapTracker construction (the kernel limit cannot change while this process runs).
+    static const s64 result = [] {
+        // Default value.
+        s64 value = 65530;
 
-    // Try to read how many mappings we can make.
-    std::ifstream s("/proc/sys/vm/max_map_count");
-    s >> value;
+        // Try to read how many mappings we can make.
+        std::ifstream s("/proc/sys/vm/max_map_count");
+        s >> value;
 
-    // Print, for debug.
-    LOG_INFO(HW_Memory, "Current maximum map count: {}", value);
+        // Print, for debug.
+        LOG_INFO(HW_Memory, "Current maximum map count: {}", value);
 
-    // Allow 20000 maps for other code and to account for split inaccuracy.
-    return std::max<s64>(value - 20000, 0);
+        // Allow 20000 maps for other code and to account for split inaccuracy.
+        return std::max<s64>(value - 20000, 0);
+    }();
+    return result;
 }
 
 } // namespace

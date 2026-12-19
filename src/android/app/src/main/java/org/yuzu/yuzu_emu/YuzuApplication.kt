@@ -76,8 +76,12 @@ class YuzuApplication : Application() {
         GpuDriverHelper.initializeFreedrenoConfigEarly()
 
         NativeLibrary.playTimeManagerInit()
-        GpuDriverHelper.validateOrResetInstalledDriver()
-        GpuDriverHelper.initializeDriverParameters()
+        // validateOrResetInstalledDriver() already runs initializeDriverParameters() in every
+        // branch that resets or reports a bad driver; only run it here when an installed custom
+        // driver validated cleanly, instead of opening the Vulkan loader twice on every launch.
+        if (GpuDriverHelper.validateOrResetInstalledDriver()) {
+            GpuDriverHelper.initializeDriverParameters()
+        }
         NativeInput.reloadInputDevices()
         NativeLibrary.logDeviceInfo()
         PowerStateUpdater.start()

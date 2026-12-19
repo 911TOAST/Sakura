@@ -198,7 +198,8 @@ void ArmNce::UnlockThread(Kernel::KThread* thread) {
 HaltReason ArmNce::RunThread(Kernel::KThread* thread) {
     // Check if we're already interrupted.
     // If we are, we can just return immediately.
-    HaltReason hr = static_cast<HaltReason>(m_guest_ctx.esr_el1.exchange(0));
+    HaltReason hr =
+        static_cast<HaltReason>(m_guest_ctx.esr_el1.exchange(0, std::memory_order_acq_rel));
     if (True(hr)) {
         return hr;
     }
@@ -218,27 +219,31 @@ HaltReason ArmNce::RunThread(Kernel::KThread* thread) {
     thread_params->tpidr_el0 = tpidr_el0_cache;
     thread_params->tpidrro_el0 = tpidrro_el0_cache;
 
-    // Memory barrier to ensure visibility of changes
-    std::atomic_thread_fence(std::memory_order_release);
-    thread_params->is_running = true;
+    // Release store publishes the guest context to SignalInterrupt (which reads is_running
+    // with acquire ordering) without a full dmb ish fence on every return to guest.
+    thread_params->is_running.store(true, std::memory_order_release);
 
     // TODO: finding and creating the post handler needs to be locked
     // to deal with dynamic loading of NROs.
+    // Post handlers only exist for NROs; skip the hash lookup entirely for the common
+    // NSO/NCA case (the map is empty).
     const auto& post_handlers = process->GetPostHandlers();
-    if (auto it = post_handlers.find(m_guest_ctx.pc); it != post_handlers.end()) {
-        hr = ReturnToRunCodeByTrampoline(thread_params, &m_guest_ctx, it->second);
+    if (!post_handlers.empty()) {
+        if (auto it = post_handlers.find(m_guest_ctx.pc); it != post_handlers.end()) {
+            hr = ReturnToRunCodeByTrampoline(thread_params, &m_guest_ctx, it->second);
+        } else {
+            hr = ReturnToRunCodeByExceptionLevelChange(m_thread_id, thread_params);  // Android: Use "process handle SIGUSR2 -n true -p true -s false" (and SIGURG) in LLDB when debugging
+        }
     } else {
         hr = ReturnToRunCodeByExceptionLevelChange(m_thread_id, thread_params);  // Android: Use "process handle SIGUSR2 -n true -p true -s false" (and SIGURG) in LLDB when debugging
     }
 
-    // Critical section for thread cleanup
-    std::atomic_thread_fence(std::memory_order_acquire);
-
     // Cache values before releasing thread
     const u64 final_tpidr_el0 = thread_params->tpidr_el0;
 
-    // Minimize critical section
-    thread_params->is_running = false;
+    // Minimize critical section. The atomic store is the acquire-side pair of SignalInterrupt's
+    // locking protocol; a separate acquire fence is redundant.
+    thread_params->is_running.store(false, std::memory_order_release);
     thread_params->native_context = nullptr;
     m_running_thread = nullptr;
 
@@ -258,15 +263,11 @@ u32 ArmNce::GetSvcNumber() const {
 }
 
 void ArmNce::GetSvcArguments(std::span<uint64_t, 8> args) const {
-    for (size_t i = 0; i < 8; i++) {
-        args[i] = m_guest_ctx.cpu_registers[i];
-    }
+    std::memcpy(args.data(), m_guest_ctx.cpu_registers, 8 * sizeof(uint64_t));
 }
 
 void ArmNce::SetSvcArguments(std::span<const uint64_t, 8> args) {
-    for (size_t i = 0; i < 8; i++) {
-        m_guest_ctx.cpu_registers[i] = args[i];
-    }
+    std::memcpy(m_guest_ctx.cpu_registers, args.data(), 8 * sizeof(uint64_t));
 }
 
 ArmNce::ArmNce(System& system, bool uses_wall_clock, std::size_t core_index)
@@ -376,9 +377,7 @@ void ArmNce::SignalInterrupt(Kernel::KThread* thread) {
     LockThreadParameters(params);
 
     // Ensure visibility of is_running after lock acquire
-    std::atomic_thread_fence(std::memory_order_acquire);
-
-    if (params->is_running) {
+    if (params->is_running.load(std::memory_order_acquire)) {
         // We should signal to the running thread.
         // The running thread will unlock the thread context.
         syscall(SYS_tkill, m_thread_id, BreakFromRunCodeSignal);

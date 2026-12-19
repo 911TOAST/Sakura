@@ -737,6 +737,20 @@ abstract class SettingsItem(
             )
             put(
                 SwitchSetting(
+                    BooleanSetting.RENDERER_PIPELINE_STUTTER_STATS,
+                    titleId = R.string.renderer_pipeline_stutter_stats,
+                    descriptionId = R.string.renderer_pipeline_stutter_stats_description
+                )
+            )
+            put(
+                SwitchSetting(
+                    BooleanSetting.RENDERER_PIPELINE_DROP_ALL,
+                    titleId = R.string.renderer_pipeline_drop_all,
+                    descriptionId = R.string.renderer_pipeline_drop_all_description
+                )
+            )
+            put(
+                SwitchSetting(
                     BooleanSetting.RENDERER_DRS,
                     titleId = R.string.renderer_drs,
                     descriptionId = R.string.renderer_drs_description

@@ -1224,6 +1224,7 @@ void RasterizerVulkan::TickFrame() {
     guest_descriptor_queue.TickFrame();
     compute_pass_descriptor_queue.TickFrame();
     scheduler.stats.MaybeLogTick();
+    pipeline_cache.TickFrame();
     fence_manager.TickFrame();
     staging_pool.TickFrame();
     {

@@ -38,6 +38,8 @@ enum class BooleanSetting(override val key: String) : AbstractBooleanSetting {
     RENDERER_CLEAR_LOADOP_PARTIAL("renderer_clear_loadop_partial"),
     RENDERER_DRS("renderer_drs"),
     RENDERER_TILEFLOW_COUNTERS("renderer_tileflow_counters"),
+    RENDERER_PIPELINE_STUTTER_STATS("renderer_pipeline_stutter_stats"),
+    RENDERER_PIPELINE_DROP_ALL("renderer_pipeline_drop_all"),
     RENDERER_STORE_ELISION("renderer_store_elision"),
     RENDERER_RELAXED_PRECISION("renderer_relaxed_precision"),
     RENDERER_MALI_FAST_MATH("renderer_mali_fast_math"),

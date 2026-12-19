@@ -219,23 +219,16 @@ static void EmitSetRegister(VectorCodeGenerator& cg, u32 idx, WReg rs) {
     }
 }
 
+// Callee-saved registers reserved by the prologue so hot operations do not rebuild constants
+// or reload engine pointers from JITState on every instruction:
+//   X25 = Core::System*, X26 = Maxwell3D*, X27 = &Maxwell3D::regs.reg_array,
+//   X28 = &MmeSendHelper.
 static void EmitSend(VectorCodeGenerator& cg, WReg val) {
     cg.MOV(W3, val);
-    cg.LDR(X0, X19, static_cast<int>(offsetof(JITState, sys)));
-    cg.LDR(X1, X19, static_cast<int>(offsetof(JITState, m3d)));
+    cg.MOV(X0, X25);
+    cg.MOV(X1, X26);
     cg.MOV(W2, W22);
-    uintptr_t fn_addr = reinterpret_cast<uintptr_t>(&MmeSendHelper);
-    cg.MOVZ(X8, static_cast<u16>(fn_addr & 0xffff));
-    if ((fn_addr >> 16) & 0xffff) {
-        cg.MOVK(X8, MovImm16{static_cast<u16>((fn_addr >> 16) & 0xffff), MovImm16Shift::SHL_16});
-    }
-    if ((fn_addr >> 32) & 0xffff) {
-        cg.MOVK(X8, MovImm16{static_cast<u16>((fn_addr >> 32) & 0xffff), MovImm16Shift::SHL_32});
-    }
-    if ((fn_addr >> 48) & 0xffff) {
-        cg.MOVK(X8, MovImm16{static_cast<u16>((fn_addr >> 48) & 0xffff), MovImm16Shift::SHL_48});
-    }
-    cg.BLR(X8);
+    cg.BLR(X28);
 
     Label skip_inc;
     cg.TST(W22, 0x3f000);
@@ -414,11 +407,7 @@ static void EmitRead(VectorCodeGenerator& cg, Macro::Opcode op, Label& err) {
     cg.MOV(W1, Engines::Maxwell3D::Regs::NUM_REGS);
     cg.CMP(W0, W1);
     cg.B(HS, err);
-    cg.LDR(X1, X19, static_cast<int>(offsetof(JITState, m3d)));
-    size_t off = offsetof(Engines::Maxwell3D, regs) + offsetof(Engines::Maxwell3D::Regs, reg_array);
-    cg.MOV(X2, off);
-    cg.ADD(X1, X1, X2);
-    cg.LDR(W23, X1, W0, IndexExt::UXTW, 2);
+    cg.LDR(W23, X27, W0, IndexExt::UXTW, 2);
     EmitProcessResult(cg, op.result_operation, op.dst, err);
 }
 
@@ -495,16 +484,43 @@ static std::unique_ptr<DynamicCachedMacro> Compile(std::span<const u32> code) {
     Label err;
     Label ret;
 
-    cg.STP(X29, X30, SP, PRE_INDEXED, -64);
+    cg.STP(X29, X30, SP, PRE_INDEXED, -96);
     cg.STP(X19, X20, SP, 16);
     cg.STP(X21, X22, SP, 32);
     cg.STP(X23, X24, SP, 48);
+    cg.STP(X25, X26, SP, 64);
+    cg.STP(X27, X28, SP, 80);
     cg.MOV(X29, SP);
     cg.MOV(X19, X0);
     cg.MOV(X20, X1);
     cg.MOV(X21, X2);
     cg.MOV(W22, WZR);
     cg.MOV(W24, WZR);
+    // Hoist the engine pointers and helper address once per invocation.
+    cg.LDR(X25, X19, static_cast<int>(offsetof(JITState, sys)));
+    cg.LDR(X26, X19, static_cast<int>(offsetof(JITState, m3d)));
+    {
+        constexpr size_t regs_off =
+            offsetof(Engines::Maxwell3D, regs) + offsetof(Engines::Maxwell3D::Regs, reg_array);
+        cg.MOV(X27, regs_off);
+        cg.ADD(X27, X26, X27);
+    }
+    {
+        const uintptr_t fn_addr = reinterpret_cast<uintptr_t>(&MmeSendHelper);
+        cg.MOVZ(X28, static_cast<u16>(fn_addr & 0xffff));
+        if ((fn_addr >> 16) & 0xffff) {
+            cg.MOVK(X28,
+                    MovImm16{static_cast<u16>((fn_addr >> 16) & 0xffff), MovImm16Shift::SHL_16});
+        }
+        if ((fn_addr >> 32) & 0xffff) {
+            cg.MOVK(X28,
+                    MovImm16{static_cast<u16>((fn_addr >> 32) & 0xffff), MovImm16Shift::SHL_32});
+        }
+        if ((fn_addr >> 48) & 0xffff) {
+            cg.MOVK(X28,
+                    MovImm16{static_cast<u16>((fn_addr >> 48) & 0xffff), MovImm16Shift::SHL_48});
+        }
+    }
     EmitFetchParameter(cg, W0, err);
     EmitSetRegister(cg, 1, W0);
 
@@ -547,10 +563,12 @@ static std::unique_ptr<DynamicCachedMacro> Compile(std::span<const u32> code) {
     cg.CMP(X20, X21);
     cg.CSET(W0, EQ);
     cg.l(ret);
+    cg.LDP(X27, X28, SP, 80);
+    cg.LDP(X25, X26, SP, 64);
     cg.LDP(X23, X24, SP, 48);
     cg.LDP(X21, X22, SP, 32);
     cg.LDP(X19, X20, SP, 16);
-    cg.LDP(X29, X30, SP, POST_INDEXED, 64);
+    cg.LDP(X29, X30, SP, POST_INDEXED, 96);
     cg.RET();
 
     // Prefer the shared RX arena (one mapping for all macros, fewer iTLB/TLB splits); fall back

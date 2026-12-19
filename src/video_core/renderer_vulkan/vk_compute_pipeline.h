@@ -65,6 +65,8 @@ private:
     Shader::Info info;
     u64 shader_hash{};
     u32 num_descriptor_entries{};
+    /// Runtime statistics used for stutter attribution (wait/driver-build/latency counters).
+    PipelineStatistics* stutter_statistics{};
 
     VideoCommon::ComputeUniformBufferSizes uniform_buffer_sizes{};
 

@@ -186,15 +186,21 @@ public:
     template <typename T>
         requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer> ||
                  std::is_invocable_v<T, vk::CommandBuffer>
-    void RecordWithUploadBuffer(T&& command) {
+    void RecordWithUploadBuffer(T&& command, bool uses_upload_cmdbuf = false) {
         // Any other command in the stream breaks the burst: flush the pending draws first so
         // they keep their recorded position, then record the new command.
         FlushDrawBurst();
         if (chunk->Record(command)) {
+            if (uses_upload_cmdbuf) {
+                chunk->MarkUpload();
+            }
             return;
         }
         DispatchWork();
         (void)chunk->Record(command);
+        if (uses_upload_cmdbuf) {
+            chunk->MarkUpload();
+        }
     }
 
     /// Adds a draw to the open draw burst (draw-burst fast path). The draw is not recorded
@@ -217,7 +223,8 @@ public:
                 vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
                 RegisterUploadBuffer(destination, upload_cmdbuf);
                 command(cmdbuf, upload_cmdbuf);
-            });
+            },
+            true);
     }
 
     /// Records a command into the upload command buffer: it executes after every command of the
@@ -236,10 +243,12 @@ public:
             command(upload_cmdbuf);
         };
         if (chunk->Record(wrapped)) {
+            chunk->MarkUpload();
             return;
         }
         DispatchWork();
         (void)chunk->Record(wrapped);
+        chunk->MarkUpload();
     }
 
     template <typename T>
@@ -422,6 +431,10 @@ private:
             submit = true;
         }
 
+        void MarkUpload() {
+            upload = true;
+        }
+
         bool Empty() const {
             return command_offset == 0;
         }
@@ -430,12 +443,17 @@ private:
             return submit;
         }
 
+        bool HasUpload() const {
+            return upload;
+        }
+
     private:
         Command* first = nullptr;
         Command* last = nullptr;
 
         size_t command_offset = 0;
         bool submit = false;
+        bool upload = false;
         // 256 KiB chunks: hot draw loops record several commands per draw; the previous 32 KiB
         // filled in ~80-150 draws and forced premature DispatchWork() (queue_mutex + notify_all).
         // (A full POD-opcode flat stream to eliminate virtual TypedCommand is further work; the
@@ -466,6 +484,8 @@ private:
 
     void AllocateWorkerCommandBuffer();
 
+    void AllocateWorkerUploadCommandBuffer();
+
     void RegisterUploadBuffer(VkBuffer buffer, vk::CommandBuffer upload_cmdbuf);
 
     u64 SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore);
@@ -488,6 +508,10 @@ private:
 
     vk::CommandBuffer current_cmdbuf;
     vk::CommandBuffer current_upload_cmdbuf;
+    /// True while current_upload_cmdbuf has been allocated/begun for the current chunk. The
+    /// upload command buffer is created lazily on the worker thread only when a chunk contains
+    /// an upload command, saving one command-pool commit + vkBeginCommandBuffer per submission.
+    bool upload_cmdbuf_allocated = false;
     /// Set on the worker thread whenever work was recorded into current_upload_cmdbuf; the
     /// submission then includes it, and the flag is cleared when the buffers are re-begun.
     /// Submitting an empty second command buffer costs queue-driver time on every submit.

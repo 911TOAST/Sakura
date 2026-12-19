@@ -14,6 +14,7 @@ import android.provider.DocumentsContract
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.PathInterpolator
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -418,6 +419,43 @@ class HomeSettingsFragment : Fragment() {
         }
 
         setInsets()
+        setupHeroParallax()
+        animateHeroAndCards()
+    }
+
+    private fun setupHeroParallax() {
+        binding.scrollViewSettings.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+            val clampedScroll = scrollY.coerceAtLeast(0).toFloat()
+            binding.homeSettingsHeroCard.translationY = clampedScroll * 0.14f
+            val fadeProgress = (clampedScroll / 220f).coerceIn(0f, 1f)
+            binding.settingsSubtitle.alpha = 1f - (fadeProgress * 0.55f)
+            binding.settingsEyebrow.alpha = 1f - (fadeProgress * 0.35f)
+        }
+    }
+
+    private fun animateHeroAndCards() {
+        val emphasized = PathInterpolator(0.05f, 0.7f, 0.1f, 1.0f)
+        binding.homeSettingsHeroCard.apply {
+            alpha = 0f
+            translationY = 24f
+            animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(280L)
+                .setInterpolator(emphasized)
+                .start()
+        }
+        binding.homeSettingsList.apply {
+            alpha = 0f
+            translationY = 32f
+            animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setStartDelay(60L)
+                .setDuration(320L)
+                .setInterpolator(emphasized)
+                .start()
+        }
     }
 
     override fun onResume() {

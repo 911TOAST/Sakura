@@ -112,6 +112,8 @@ Scheduler::Scheduler(const Device& device_, StateTracker& state_tracker_)
 
     AcquireNewChunk();
     AllocateWorkerCommandBuffer();
+    // Keep a valid null wrapper until the first chunk that actually records an upload.
+    current_upload_cmdbuf = vk::CommandBuffer(VK_NULL_HANDLE, device.GetDispatchLoader());
     worker_thread = std::jthread([this](std::stop_token token) { WorkerThread(token); });
 }
 
@@ -536,10 +538,17 @@ void Scheduler::WorkerThread(std::stop_token stop_token) {
             // Perform the work, tracking whether the chunk was a submission
             // before executing.
             const bool has_submit = work->HasSubmit();
+            if (work->HasUpload() && !upload_cmdbuf_allocated) {
+                AllocateWorkerUploadCommandBuffer();
+            }
             work->ExecuteAll(current_cmdbuf, current_upload_cmdbuf);
 
             // If the chunk was a submission, reallocate the command buffer.
             if (has_submit) {
+                upload_cmdbuf_allocated = false;
+                upload_cmdbuf_used = false;
+                current_upload_cmdbuf =
+                    vk::CommandBuffer(VK_NULL_HANDLE, device.GetDispatchLoader());
                 AllocateWorkerCommandBuffer();
             }
         }
@@ -569,6 +578,10 @@ void Scheduler::AllocateWorkerCommandBuffer() {
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         .pInheritanceInfo = nullptr,
     });
+}
+
+void Scheduler::AllocateWorkerUploadCommandBuffer() {
+    upload_cmdbuf_used = false;
     current_upload_cmdbuf = vk::CommandBuffer(command_pool->Commit(), device.GetDispatchLoader());
     current_upload_cmdbuf.Begin({
         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
@@ -576,7 +589,7 @@ void Scheduler::AllocateWorkerCommandBuffer() {
         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
         .pInheritanceInfo = nullptr,
     });
-    upload_cmdbuf_used = false;
+    upload_cmdbuf_allocated = true;
 }
 
 void Scheduler::RegisterUploadBuffer(VkBuffer buffer, vk::CommandBuffer upload_cmdbuf) {
@@ -619,7 +632,8 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
     const u64 signal_value = master_semaphore->NextTick();
     RecordWithUploadBuffer([signal_semaphore, wait_semaphore, signal_value,
                             this](vk::CommandBuffer cmdbuf, vk::CommandBuffer upload_cmdbuf) {
-        if (num_pending_upload_buffers != 0 || use_global_upload_barrier) {
+        if (upload_cmdbuf_allocated &&
+            (num_pending_upload_buffers != 0 || use_global_upload_barrier)) {
             if (!use_global_upload_barrier) {
                 std::array<VkBufferMemoryBarrier, MAX_TRACKED_UPLOAD_BUFFERS> barriers;
                 for (size_t i = 0; i < num_pending_upload_buffers; ++i) {
@@ -659,7 +673,9 @@ u64 Scheduler::SubmitExecution(VkSemaphore signal_semaphore, VkSemaphore wait_se
             num_pending_upload_buffers = 0;
             use_global_upload_barrier = false;
         }
-        upload_cmdbuf.End();
+        if (upload_cmdbuf_allocated) {
+            upload_cmdbuf.End();
+        }
         cmdbuf.End();
 
         if (on_submit) {

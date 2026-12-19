@@ -1591,26 +1591,33 @@ namespace {
 constexpr u32 VENDOR_QUALCOMM = 0x5143;
 constexpr u32 VENDOR_ARM = 0x13B5;
 
-VkPhysicalDeviceProperties GetVulkanDeviceProperties() {
-    Common::DynamicLibrary library;
-    if (!library.Open("libvulkan.so")) {
-        return {};
-    }
-
-    Vulkan::vk::InstanceDispatch dld;
-    try {
-        const auto instance = Vulkan::CreateInstance(library, dld, VK_API_VERSION_1_1);
-        const auto physical_devices = instance.EnumeratePhysicalDevices();
-        if (physical_devices.empty()) {
-            return {};
+const VkPhysicalDeviceProperties& GetVulkanDeviceProperties() {
+    // Startup logging asks for the driver version, API version and GPU model back to back.
+    // Each query used to dlopen libvulkan.so and create a throwaway VkInstance (enumerating
+    // physical devices) synchronously on the main thread. The properties cannot change while
+    // the process runs, so query once and share the result.
+    static const VkPhysicalDeviceProperties properties = [] {
+        Common::DynamicLibrary library;
+        if (!library.Open("libvulkan.so")) {
+            return VkPhysicalDeviceProperties{};
         }
 
-        const Vulkan::vk::PhysicalDevice physical_device(physical_devices[0], dld);
-        return physical_device.GetProperties();
-    } catch (const std::exception& e) {
-        LOG_ERROR(Frontend, "[Driver] Vulkan device query failed: {}", e.what());
-        return {};
-    }
+        Vulkan::vk::InstanceDispatch dld;
+        try {
+            const auto instance = Vulkan::CreateInstance(library, dld, VK_API_VERSION_1_1);
+            const auto physical_devices = instance.EnumeratePhysicalDevices();
+            if (physical_devices.empty()) {
+                return VkPhysicalDeviceProperties{};
+            }
+
+            const Vulkan::vk::PhysicalDevice physical_device(physical_devices[0], dld);
+            return physical_device.GetProperties();
+        } catch (const std::exception& e) {
+            LOG_ERROR(Frontend, "[Driver] Vulkan device query failed: {}", e.what());
+            return VkPhysicalDeviceProperties{};
+        }
+    }();
+    return properties;
 }
 } // namespace
 

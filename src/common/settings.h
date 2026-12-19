@@ -553,6 +553,21 @@ struct Values {
     SwitchableSetting<bool> renderer_tileflow_counters{linkage, false, "renderer_tileflow_counters",
                                                        Category::RendererDebug,
                                                        Specialization::Default, true, true};
+    // Log pipeline-stutter attribution once every ~600 frames to the Vulkan log: how long the
+    // render thread blocked on an unbuilt graphics/compute pipeline, runtime cache-miss shader
+    // work on the render thread, driver pipeline creation time and request-to-built latency.
+    // Counters are always collected; this only toggles the periodic logcat dump.
+    SwitchableSetting<bool> renderer_pipeline_stutter_stats{linkage, false,
+                                                            "renderer_pipeline_stutter_stats",
+                                                            Category::RendererDebug,
+                                                            Specialization::Default, true, true};
+    // Experimental heavy de-stutter: drop every draw whose async graphics pipeline is still
+    // compiling, including the tiny full-screen draws normally allowed to block the render thread.
+    // Removes the render-thread WaitForBuild stall entirely, but a small one-shot setup draw may
+    // never run again, so textures or effects can be missing. Off by default.
+    SwitchableSetting<bool> renderer_pipeline_drop_all{linkage, false, "renderer_pipeline_drop_all",
+                                                       Category::RendererDebug,
+                                                       Specialization::Default, true, true};
     // Recompress guest BCn colour textures (BC1/BC2/BC3/BC7) to native ASTC 4x4 at upload instead
     // of inflating them to uncompressed RGBA8. Mali samples ASTC natively, so this keeps texture
     // memory and fetch bandwidth close to the guest format (4x smaller than RGBA8) like a native

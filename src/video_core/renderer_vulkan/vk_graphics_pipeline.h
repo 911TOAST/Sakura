@@ -13,6 +13,8 @@
 #include <mutex>
 #include <shared_mutex>
 #include <type_traits>
+#include <unordered_map>
+#include <vector>
 
 #include "common/thread_worker.h"
 #include "shader_recompiler/shader_info.h"
@@ -141,12 +143,17 @@ public:
         if (key == current_key) {
             return this;
         }
-        // Cheap u64 prefilter before the full ~1.5 KB key comparison; the list
-        // can be long and this runs on every draw that changes state groups.
+        // Hash-bucketed transition lookup (renderer_pipeline_transition_index pattern): the
+        // linear scan used to hash-compare every outgoing edge on every state-changing draw.
+        // Buckets keep only indices whose u64 key hash matches, so equality still does the full
+        // key comparison and collisions fall through safely.
         const size_t current_hash{current_key.Hash()};
-        const auto matches{[&](size_t i) { return transition_key_hashes[i] == current_hash; }};
-        for (size_t i = 0; i < transition_keys.size(); ++i) {
-            if (matches(i) && transition_keys[i] == current_key) {
+        const auto bucket_it = transition_index.find(current_hash);
+        if (bucket_it == transition_index.end()) {
+            return nullptr;
+        }
+        for (const u32 i : bucket_it->second) {
+            if (transition_keys[i] == current_key) {
                 return transitions[i];
             }
         }
@@ -194,12 +201,15 @@ private:
     Scheduler& scheduler;
     GuestDescriptorQueue& guest_descriptor_queue;
     std::shared_mutex* cache_lock{};
+    /// Runtime statistics used for stutter attribution (wait/driver-build/latency counters).
+    PipelineStatistics* stutter_statistics{};
 
     bool (*configure_func)(GraphicsPipeline*, bool){};
 
     std::vector<size_t> transition_key_hashes;
     std::vector<GraphicsPipelineCacheKey> transition_keys;
     std::vector<GraphicsPipeline*> transitions;
+    std::unordered_map<size_t, std::vector<u32>> transition_index;
 
     std::array<vk::ShaderModule, NUM_STAGES> spv_modules;
 

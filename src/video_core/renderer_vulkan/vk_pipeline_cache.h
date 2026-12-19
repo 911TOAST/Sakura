@@ -121,7 +121,14 @@ public:
     void LoadDiskResources(u64 title_id, std::stop_token stop_loading,
                            const VideoCore::DiskResourceLoadCallback& callback);
 
+    /// Called once per emulated frame. Emits the periodic [ShaderStutter] totals line when
+    /// renderer_pipeline_stutter_stats is enabled.
+    void TickFrame();
+
 private:
+    static constexpr u64 kStutterReportFrames = 600;
+    u64 stutter_report_frames{};
+
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
 
     /// Fills in the watch mask of the Maxwell engine the first time a draw asks for a pipeline.

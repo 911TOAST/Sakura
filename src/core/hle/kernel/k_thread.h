@@ -672,7 +672,7 @@ public:
         u64 tpidrro_el0{};
         void* native_context{};
         std::atomic<u32> lock{1};
-        bool is_running{};
+        std::atomic<bool> is_running{};
         u32 magic{Common::MakeMagic('Y', 'U', 'Z', 'U')};
     };
 

@@ -390,6 +390,8 @@ class SettingsFragmentPresenter(
             add(BooleanSetting.RENDERER_CLEAR_LOADOP_PARTIAL.key)
             add(BooleanSetting.RENDERER_DRS.key)
             add(BooleanSetting.RENDERER_TILEFLOW_COUNTERS.key)
+            add(BooleanSetting.RENDERER_PIPELINE_STUTTER_STATS.key)
+            add(BooleanSetting.RENDERER_PIPELINE_DROP_ALL.key)
             add(BooleanSetting.RENDERER_STORE_ELISION.key)
             add(BooleanSetting.SKIP_CPU_READBACK.key)
             add(BooleanSetting.APPROX_OCCLUSION_QUERIES.key)

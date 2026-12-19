@@ -54,8 +54,18 @@ struct Memory::Impl {
         }
 
 #ifdef __ANDROID__
-        heap_tracker.emplace(system.DeviceMemory().buffer);
-        host_buffer = std::addressof(*heap_tracker);
+        // Only the application process with fastmem enabled ever routes maps through
+        // host_buffer (MapMemoryRegion/UnmapRegion gate on current_page_table->fastmem_arena).
+        // Creating a HeapTracker for every other process opened /proc/sys/vm/max_map_count and
+        // logged at INFO for a tracker that was never used; ~58 service processes did this on
+        // every boot. Fall back to the plain device buffer for those processes.
+        if (current_page_table->fastmem_arena) {
+            heap_tracker.emplace(system.DeviceMemory().buffer);
+            host_buffer = std::addressof(*heap_tracker);
+        } else {
+            heap_tracker.reset();
+            host_buffer = std::addressof(system.DeviceMemory().buffer);
+        }
 #else
         host_buffer = std::addressof(system.DeviceMemory().buffer);
 #endif

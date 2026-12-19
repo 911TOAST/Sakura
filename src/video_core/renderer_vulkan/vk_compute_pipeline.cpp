@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <chrono>
 #include <exception>
 #include <vector>
 
@@ -32,6 +33,16 @@ using Shader::ImageBufferDescriptor;
 using Shader::Backend::SPIRV::RESCALING_LAYOUT_WORDS_OFFSET;
 using Tegra::Texture::TexturePair;
 
+namespace {
+
+u64 SteadyNowUs() noexcept {
+    return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count());
+}
+
+} // Anonymous namespace
+
 ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk::PipelineCache& pipeline_cache_,
                                  DescriptorPool& descriptor_pool,
                                  GuestDescriptorQueue& guest_descriptor_queue_,
@@ -43,15 +54,17 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
     : device{device_},
       pipeline_cache(pipeline_cache_), guest_descriptor_queue{guest_descriptor_queue_},
       cache_lock{cache_lock_}, info{info_},
-      shader_hash{shader_hash_}, spv_module(std::move(spv_module_)) {
+      shader_hash{shader_hash_}, stutter_statistics{pipeline_statistics},
+      spv_module(std::move(spv_module_)) {
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
+    const u64 request_us{SteadyNowUs()};
     std::copy_n(info.constant_buffer_used_sizes.begin(), uniform_buffer_sizes.size(),
                 uniform_buffer_sizes.begin());
     num_descriptor_entries = NumDescriptorEntries(info);
 
-    auto func{[this, &scheduler, &descriptor_pool, shader_notify, pipeline_statistics] {
+    auto func{[this, &scheduler, &descriptor_pool, shader_notify, pipeline_statistics, request_us] {
         DescriptorLayoutBuilder builder{device};
         builder.Add(info, VK_SHADER_STAGE_COMPUTE_BIT);
 
@@ -97,7 +110,12 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
             if (cache_lock) {
                 guard = std::shared_lock<std::shared_mutex>{*cache_lock};
             }
+            const u64 driver_start_us{SteadyNowUs()};
             pipeline = device.GetLogical().CreateComputePipeline(compute_ci, *pipeline_cache);
+            const u64 driver_done_us{SteadyNowUs()};
+            if (pipeline_statistics) {
+                pipeline_statistics->RecordDriverBuild(false, driver_done_us - driver_start_us);
+            }
         } catch (const vk::Exception& exception) {
             LOG_CRITICAL(Render_Vulkan, "Adreno rejected compute shader {:016X}: {}", shader_hash,
                          exception.what());
@@ -123,6 +141,9 @@ ComputePipeline::ComputePipeline(const Device& device_, Scheduler& scheduler, vk
         std::scoped_lock lock{build_mutex};
         is_built = true;
         build_condvar.notify_one();
+        if (pipeline_statistics) {
+            pipeline_statistics->RecordBuildLatency(false, SteadyNowUs() - request_us);
+        }
         if (shader_notify) {
             shader_notify->MarkShaderComplete();
         }
@@ -274,7 +295,11 @@ void ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
         // wait onto VulkanWorker froze the worker mid-command-buffer holding an open
         // VkCommandBuffer, stalling submission of everything queued before it until the
         // build finished. Mirrors GraphicsPipeline::ConfigureDraw.
+        const u64 wait_start_us{SteadyNowUs()};
         WaitForBuild();
+        if (stutter_statistics) {
+            stutter_statistics->RecordComputeWait(shader_hash, SteadyNowUs() - wait_start_us);
+        }
     }
 
     // Log compute pipeline binding

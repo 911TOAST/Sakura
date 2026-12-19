@@ -559,6 +559,40 @@ object SuyuMotion {
     }
 
     /**
+     * Token-driven dismissal for a transient floating surface (toast chip, snackbar pill): fades
+     * out on the emphasized accelerate curve in tween mode, springs out in kinetic mode and cuts
+     * straight to [onEnd] in instant mode or when animations are off. Callers remove the view.
+     */
+    fun dismissFloating(view: View, onEnd: (() -> Unit)? = null) {
+        view.animate().cancel()
+        cancelSprings(view)
+        if (!animationsEnabled()) {
+            onEnd?.invoke()
+            return
+        }
+        if (isKinetic()) {
+            val animation = SpringAnimation(view, DynamicAnimation.ALPHA, 0f).apply {
+                spring = SpringForce(0f).apply {
+                    stiffness = SpringForce.STIFFNESS_LOW
+                    dampingRatio = springDamping()
+                }
+                addEndListener { _, _, _, _ -> onEnd?.invoke() }
+            }
+            animation.start()
+            return
+        }
+        view.animate()
+            .alpha(0f)
+            .setDuration(durationShort2(view.context))
+            .setInterpolator(emphasizedAccelerate(view.context))
+            .withEndAction {
+                view.alpha = 0f
+                onEnd?.invoke()
+            }
+            .start()
+    }
+
+    /**
      * Search-surface focus micro-motion: the pill grows a touch when it takes focus and springs
      * back when it loses it, so the state change reads as pressure rather than a recolor.
      */

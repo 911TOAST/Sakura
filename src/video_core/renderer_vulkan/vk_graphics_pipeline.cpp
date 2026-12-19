@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <exception>
 #include <iostream>
 #include <span>
@@ -280,6 +281,12 @@ VkGraphicsPipelineLibraryFlagsEXT DynSubset(VkDynamicState s) {
 std::atomic<u64> gpl_fast{0};
 std::atomic<u64> gpl_opt{0};
 std::atomic<u64> mono_builds{0};
+
+u64 SteadyNowUs() noexcept {
+    return static_cast<u64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now().time_since_epoch())
+                                .count());
+}
 } // Anonymous namespace
 
 // TODO(crueter): This is the worst-formatted code I have EVER seen
@@ -294,10 +301,13 @@ GraphicsPipeline::GraphicsPipeline(
     : key{key_}, device{device_}, texture_cache{texture_cache_}, buffer_cache{buffer_cache_},
       pipeline_cache(pipeline_cache_), scheduler{scheduler_},
       guest_descriptor_queue{guest_descriptor_queue_}, cache_lock{cache_lock_},
-      spv_modules{std::move(stages)} {
+      stutter_statistics{pipeline_statistics}, spv_modules{std::move(stages)} {
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
+    // Timestamp the request on the render thread; the build completion latency below covers
+    // worker queue wait plus the whole driver build (shader/pipeline stutter attribution).
+    const u64 request_us{SteadyNowUs()};
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
         const Shader::Info* const info{infos[stage]};
         if (!info) {
@@ -315,7 +325,7 @@ GraphicsPipeline::GraphicsPipeline(
     }
     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
     auto func{[this, shader_notify, &render_pass_cache, &descriptor_pool, pipeline_statistics,
-              worker_thread] {
+              worker_thread, request_us] {
         try {
             DescriptorLayoutBuilder builder{MakeBuilder(device, stage_infos)};
             uses_push_descriptor = builder.CanUsePushDescriptor();
@@ -336,7 +346,9 @@ GraphicsPipeline::GraphicsPipeline(
             if (cache_lock) {
                 guard = std::shared_lock<std::shared_mutex>{*cache_lock};
             }
+            const u64 driver_start_us{SteadyNowUs()};
             MakePipeline(render_pass);
+            const u64 driver_done_us{SteadyNowUs()};
             if (pipeline_statistics && pipeline) {
                 pipeline_statistics->Collect(device, *pipeline);
             }
@@ -344,6 +356,10 @@ GraphicsPipeline::GraphicsPipeline(
             std::scoped_lock lock{build_mutex};
             is_built = true;
             build_condvar.notify_one();
+            if (pipeline_statistics) {
+                pipeline_statistics->RecordDriverBuild(true, driver_done_us - driver_start_us);
+                pipeline_statistics->RecordBuildLatency(true, SteadyNowUs() - request_us);
+            }
             if (shader_notify) {
                 shader_notify->MarkShaderComplete();
             }
@@ -378,9 +394,12 @@ GraphicsPipeline::GraphicsPipeline(
 }
 
 void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
-    transition_key_hashes.push_back(transition->key.Hash());
+    const size_t hash = transition->key.Hash();
+    const u32 index = static_cast<u32>(transitions.size());
+    transition_key_hashes.push_back(hash);
     transition_keys.push_back(transition->key);
     transitions.push_back(transition);
+    transition_index[hash].push_back(index);
 }
 
 u16 GraphicsPipeline::AttachmentWriteMask() const noexcept {
@@ -701,7 +720,12 @@ void GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         // until the shader compiler finished, while it held an open VkCommandBuffer. Waiting on the
         // render thread lets VulkanWorker keep draining already-recorded work. (Tiny draws block
         // here; large async draws are dropped earlier in PipelineCache::BuiltPipeline.)
+        const u64 wait_start_us{SteadyNowUs()};
         WaitForBuild();
+        if (stutter_statistics) {
+            stutter_statistics->RecordGraphicsWait(static_cast<u64>(key.Hash()),
+                                                   SteadyNowUs() - wait_start_us);
+        }
     }
     const bool is_rescaling{texture_cache.IsRescaling()};
     const bool update_rescaling{scheduler.UpdateRescaling(is_rescaling)};

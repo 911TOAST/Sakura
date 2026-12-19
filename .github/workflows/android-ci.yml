@@ -34,7 +34,19 @@ jobs:
     name: Build Android APKs
     runs-on: ubuntu-24.04
     timeout-minutes: 180
+    env:
+      # Native (C/C++) objects are the bulk of a cold build; cache them across runs.
+      # build.gradle.kts passes -PYUZU_ANDROID_ARGS to CMake, which enables UseCcache.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
     steps:
+      # This repository stores its objects with SHA-256. actions/checkout runs
+      # `git init` (which defaults to SHA-1) and then fails to fetch the commit by
+      # object id unless git's default object format matches the remote.
+      - name: Configure git object format
+        run: git config --global init.defaultObjectFormat sha256
+
       - uses: actions/checkout@v4
 
       - name: Init submodules
@@ -60,6 +72,14 @@ jobs:
           restore-keys: |
             cpm-${{ runner.os }}-
 
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-
+
       - uses: actions/setup-java@v4
         with:
           distribution: microsoft
@@ -69,7 +89,28 @@ jobs:
       - name: Install native deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build glslang-tools
+          sudo apt-get install -y ninja-build glslang-tools ccache
+          ccache --version
+
+      # Release flavors sign with signing config "default", which expects
+      # src/android/app/debug.keystore. Keystores are not committed, so CI restores the
+      # same generated debug keystore from cache (stable signing key across CI runs) or
+      # creates it once with keytool.
+      - name: Cache CI debug keystore
+        id: keystore-cache
+        uses: actions/cache@v4
+        with:
+          path: src/android/app/debug.keystore
+          key: sakura-ci-debug-keystore-v1
+
+      - name: Create CI debug keystore
+        if: steps.keystore-cache.outputs.cache-hit != 'true'
+        run: |
+          keytool -genkeypair \
+            -keystore src/android/app/debug.keystore \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
 
       - name: Warm Gradle wrapper
         working-directory: src/android
@@ -88,7 +129,7 @@ jobs:
 
       - name: Build APKs
         working-directory: src/android
-        run: ./gradlew ${{ inputs.flavors || 'assembleMainlineRelease' }} --stacktrace
+        run: ./gradlew ${{ inputs.flavors || 'assembleMainlineRelease' }} --stacktrace -PYUZU_ANDROID_ARGS="-DUSE_CCACHE=ON"
 
       - name: Collect APKs
         if: always()
